@@ -125,6 +125,17 @@ public sealed class MacDiscoveryCandidateIsolationTests
         Assert.NotEqual(discovery.IdentityServiceName, fileless.IdentityServiceName);
     }
 
+    [Fact]
+    public void DisplayLinkVaultUsesItsOwnKeychainNamespace()
+    {
+        var product = new MacKeychainIdentityVault();
+        var display = MacKeychainIdentityVault.CreateDisplayLinkCandidate();
+        Assert.Equal("app.niannian.nianlink-display-link-test.identity.v1", display.IdentityServiceName);
+        Assert.NotEqual(product.IdentityServiceName, display.IdentityServiceName);
+        Assert.NotEqual(MacKeychainIdentityVault.CreateDiscoveryCandidate().IdentityServiceName, display.IdentityServiceName);
+        Assert.NotEqual(MacKeychainIdentityVault.CreateFilelessCandidate().IdentityServiceName, display.IdentityServiceName);
+    }
+
     private static string FreshRoot() => Path.Combine(Path.GetTempPath(), "nian-discovery-boundary-" + Guid.NewGuid().ToString("N"));
 
     private static void CreateTestLink(string link, string target)

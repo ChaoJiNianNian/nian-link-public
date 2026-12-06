@@ -11,9 +11,7 @@ public static class MiniDeviceLabels
         {
             var alias = displayName(device.Name);
             if (string.IsNullOrWhiteSpace(alias) || alias == device.Name) return device;
-            var prefix = device.Label.EndsWith(device.Name, StringComparison.Ordinal)
-                ? device.Label[..^device.Name.Length] : "";
-            return device with { Label = prefix + alias };
+            return device with { Label = alias };
         }).ToArray();
     }
 }

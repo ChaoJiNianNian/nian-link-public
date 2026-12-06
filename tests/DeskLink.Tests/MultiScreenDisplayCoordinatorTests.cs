@@ -32,6 +32,26 @@ public sealed class MultiScreenDisplayCoordinatorTests
     }
 
     [Fact]
+    public async Task ExplicitlySuppressedOrPreviewOnlyKeyboardStateCannotDispatchDisplayCommands()
+    {
+        var (topology, state) = Setup();
+        var router = new FakeRouter();
+        var focus = Keyboard("mac") with { DisplaySuppressed = true };
+        var coordinator = new MultiScreenDisplayCoordinator(topology, state, _ => Task.FromResult(focus), router, TimeSpan.FromSeconds(1));
+        Assert.Equal("failed", (await coordinator.ApplyAsync("mac", default)).Status);
+        focus = Keyboard("mac") with { DisplaySuppressedThroughRevision = 1 };
+        Assert.Equal("failed", (await coordinator.ApplyAsync("mac", default)).Status);
+        focus = Keyboard("mac") with { InputPreview = new DeskflowPreviewState { Id = Guid.NewGuid().ToString("N"), Phase = DeskflowPreviewPhase.Active } };
+        Assert.Equal("failed", (await coordinator.ApplyAsync("mac", default)).Status);
+        Assert.Empty(router.Commands);
+        Assert.Null(state.Pending);
+        Assert.Equal("desktop", state.VisibleDevice("shared27"));
+        focus = Keyboard("mac") with { Revision = 2, DisplaySuppressedThroughRevision = 1 };
+        Assert.Equal("acceptedUnverified", (await coordinator.ApplyAsync("mac", default)).Status);
+        Assert.Single(router.Commands);
+    }
+
+    [Fact]
     public async Task LaptopSwitchLeavesTheSharedScreenUntouchedAndMacSwitchUsesOnlyThatScreen()
     {
         var (topology, state) = Setup();
@@ -102,6 +122,26 @@ public sealed class MultiScreenDisplayCoordinatorTests
         var coordinator = new MultiScreenDisplayCoordinator(topology, state, _ => Task.FromResult(current), router, TimeSpan.FromSeconds(1));
         var result = await coordinator.ApplyAsync("mac", default);
         Assert.Equal("failed", result.Status);
+        Assert.Single(router.Commands);
+        Assert.Equal("desktop", state.VisibleDevice("second"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InputOnlyStateAfterFirstScreenStopsRemainingScreenSwitches(bool activePreview)
+    {
+        var topology = MultiScreenTopology.Create("desktop", ["mac"],
+            [new MultiScreenDefinition("first", false, [new("desktop", "d1", 15), new("mac", "m1", 16)]) { AutoSwitchEnabled = true },
+             new MultiScreenDefinition("second", false, [new("desktop", "d2", 15), new("mac", "m2", 16)]) { AutoSwitchEnabled = true }]);
+        var state = new MultiScreenDisplayState(topology);
+        state.ConfirmVisible("first", "desktop"); state.ConfirmVisible("second", "desktop");
+        var current = Keyboard("mac");
+        var router = new CallbackRouter(() => current = activePreview
+            ? current with { InputPreview = new DeskflowPreviewState { Id = Guid.NewGuid().ToString("N"), Phase = DeskflowPreviewPhase.Active } }
+            : current with { DisplaySuppressed = true });
+        var coordinator = new MultiScreenDisplayCoordinator(topology, state, _ => Task.FromResult(current), router, TimeSpan.FromSeconds(1));
+        Assert.Equal("failed", (await coordinator.ApplyAsync("mac", default)).Status);
         Assert.Single(router.Commands);
         Assert.Equal("desktop", state.VisibleDevice("second"));
     }

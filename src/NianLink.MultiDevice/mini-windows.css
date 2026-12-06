@@ -34,3 +34,22 @@ html body #nian-link-mini .nl-details {
     background: var(--nl-surface);
     box-shadow: none;
 }
+
+/* Match the forced Windows light palette on older WebView2 runtimes. */
+@supports not (color: light-dark(white, black)) {
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) {
+        --nl-text:#1b2c43; --nl-muted:#65768b; --nl-glass:#f6f9ff; --nl-surface:#fff;
+        --nl-soft:#edf4ff; --nl-line:#e4ebf4; --nl-blue:#356feb; --nl-button:#356feb;
+        --nl-button-text:#fff; --nl-green:#24815d; --nl-shadow:#35527b30;
+    }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-window,
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-capsule {
+        box-shadow:0 2px 4px var(--nl-shadow);
+    }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-window { border-color:var(--nl-line); }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-toggle { background:#b3bfd0; }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-toggle:checked { background:#84acf9; }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-preview-wrap { border-color:#b7c9de; }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-transfertrack { background:#cad6e5; }
+    html body #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-capsule { border-color:#ffffffdd; }
+}

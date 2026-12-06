@@ -25,6 +25,8 @@ public static partial class DeskflowProfile
     public static void Validate(DeskflowSessionOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ValidateHotkey(options.ReturnHotkey, nameof(options.ReturnHotkey));
+        ValidateHotkey(options.SwitchHotkey, nameof(options.SwitchHotkey));
         ValidateName(options.LocalName); ValidateName(options.RemoteName);
         if (options.AdditionalRemoteNames is null || options.AdditionalRemoteNames.Count > 3)
             throw new ArgumentException("A server can have at most four remote computers.");
@@ -44,6 +46,18 @@ public static partial class DeskflowProfile
         if (options.TrustDirectory is not null && !Path.IsPathFullyQualified(options.TrustDirectory)) throw new ArgumentException("Trust directory must be absolute.");
         foreach (var pair in options.AdvancedSettings ?? new Dictionary<string, string>())
             if (!AdvancedKeys.Contains(pair.Key) || pair.Value.Length > 1024 || pair.Value.Any(char.IsControl)) throw new ArgumentException("Unsupported or unsafe advanced setting: " + pair.Key);
+    }
+    [GeneratedRegex("^((control|shift|alt|meta|super)\\+){1,3}[A-Za-z0-9]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex HotkeyPattern();
+    private static void ValidateHotkey(string combination, string field)
+    {
+        if (string.IsNullOrWhiteSpace(combination) || combination.Length > 48 || !HotkeyPattern().IsMatch(combination))
+            throw new ArgumentException("快捷键格式无效。", field);
+        var modifiers = combination.Split('+').Take(combination.Split('+').Length - 1).ToArray();
+        if (!modifiers.Contains("control", StringComparer.Ordinal) && !modifiers.Contains("alt", StringComparer.Ordinal))
+            throw new ArgumentException("快捷键至少需要 Ctrl 或 Alt。", field);
+        if (modifiers.Distinct(StringComparer.Ordinal).Count() != modifiers.Length)
+            throw new ArgumentException("快捷键修饰键重复。", field);
     }
     public static async Task<DeskflowProfileInfo> PrepareAsync(DeskflowSessionOptions options, CancellationToken ct = default)
     {
@@ -114,7 +128,36 @@ public static partial class DeskflowProfile
         }
         var windowsName = options.Role == DeskLinkRole.Server ? options.LocalName : options.RemoteName;
         var macName = options.Role == DeskLinkRole.Server ? options.RemoteName : options.LocalName;
-        await PrivateFiles.WriteAsync(serverConfig, $"section: options\n    keystroke(control+alt+F11) = switchToScreen({windowsName})\n    keystroke(control+alt+F12) = switchToScreen({macName})\nend\n", ct);
+        var serverText = $"section: options\n    keystroke({options.ReturnHotkey}) = switchToScreen({windowsName})\n    keystroke({options.SwitchHotkey}) = switchToScreen({macName})\nend\n";
+        if (options.Role == DeskLinkRole.Server && options.EnableEdgeSwitching)
+        {
+            // Deskflow 1.27 loads computer names from settings, but edge links
+            // only from the external server config. The GUI's internal grid
+            // is not read by the core to establish neighbours.
+            var positions = new[] { 8, 9 }.Concat(extraSlots.Take(options.AdditionalRemoteNames.Count)).ToArray();
+            var names = new[] { options.LocalName, options.RemoteName }.Concat(options.AdditionalRemoteNames).ToArray();
+            var links = new StringBuilder("section: links\n");
+            for (var i = 0; i < names.Length; i++)
+            {
+                var edges = new List<(string Direction, string Target)>();
+                for (var j = 0; j < names.Length; j++)
+                {
+                    var rowDelta = (positions[j] - 1) / 5 - (positions[i] - 1) / 5;
+                    var columnDelta = (positions[j] - 1) % 5 - (positions[i] - 1) % 5;
+                    var direction = (rowDelta, columnDelta) switch
+                    {
+                        (0, -1) => "left", (0, 1) => "right", (-1, 0) => "up", (1, 0) => "down", _ => null
+                    };
+                    if (direction is not null) edges.Add((direction, names[j]));
+                }
+                if (edges.Count == 0) continue;
+                links.Append("    ").Append(names[i]).Append(":\n");
+                foreach (var edge in edges)
+                    links.Append("        ").Append(edge.Direction).Append(" = ").Append(edge.Target).Append('\n');
+            }
+            serverText += links.Append("end\n").ToString();
+        }
+        await PrivateFiles.WriteAsync(serverConfig, serverText, ct);
         await PrivateFiles.WriteAsync(settings, text.ToString(), ct);
         return new(settings, certificate, DeskLinkFingerprint.OfCertificate(cert), tls);
     }

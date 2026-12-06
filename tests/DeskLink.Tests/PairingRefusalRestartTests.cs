@@ -76,7 +76,16 @@ public sealed class PairingRefusalRestartTests
             var accepted = await listener.AcceptSocketAsync(ct); await connecting;
             var hostTask = PairingAuthenticatedChannel.StartHostAsync(accepted, hostCertificate, identity, offer, ct);
             var peerTask = PairingAuthenticatedChannel.StartPeerAsync(socket, peerCertificate, identity, offer, ct);
-            await Task.WhenAll(hostTask, peerTask);
+            try { await Task.WhenAll(hostTask, peerTask); }
+            catch
+            {
+                // Preserve both TLS sides when one abort causes an EOF on the
+                // other; the first exception alone can hide the initiating fault.
+                var errors = new[] { hostTask.Exception, peerTask.Exception }
+                    .Where(error => error is not null).SelectMany(error => error!.Flatten().InnerExceptions).ToArray();
+                if (errors.Length > 1) throw new AggregateException("Pairing TLS failed on both sides.", errors);
+                throw;
+            }
             var host = await hostTask; var peer = await peerTask;
             await Task.WhenAll(host.ConfirmLocalAsync(ct), peer.ReceiveRemoteConfirmationAsync(ct));
             await Task.WhenAll(peer.ConfirmLocalAsync(ct), host.ReceiveRemoteConfirmationAsync(ct));

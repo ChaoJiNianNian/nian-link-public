@@ -7,11 +7,16 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
     private readonly HashSet<string> peers;
     private readonly IMultiPeerKeyboard keyboard;
     private readonly TimeProvider clock;
-    private readonly IUnifiedDisplayControl? display;
+    private IUnifiedDisplayControl? display;
     private readonly MultiPeerDisplayIntentGuard displayGuard;
     private readonly SemaphoreSlim gate = new(1, 1);
     private UnifiedSwitchCoordinator? current;
     private bool disposed;
+#if DISPLAY_LINK_CANDIDATE
+    private long? focusBlockedByDisplayRevision;
+    private bool trackObservationBlockedFocus;
+    private bool allowDisconnectedHostAnchor;
+#endif
 
     public MultiPeerPreviewManager(string host, IEnumerable<string> peers, IMultiPeerKeyboard keyboard, TimeProvider? clock = null,
         IUnifiedDisplayControl? display = null)
@@ -26,6 +31,59 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         this.display = display; displayGuard = new MultiPeerDisplayIntentGuard(host, this.peers);
     }
 
+#if DISPLAY_LINK_CANDIDATE
+    // The keyboard and its focus-event gate stay alive. A promoted endpoint
+    // cannot receive a display command until this gate publishes the graph.
+    internal async Task InstallCandidateDisplayAsync(IUnifiedDisplayControl next, Func<CancellationToken, Task> promote,
+        Action<Action, Action> commit, CancellationToken ct, bool allowDisconnectedHost = false)
+    {
+        ArgumentNullException.ThrowIfNull(next); ArgumentNullException.ThrowIfNull(promote); ArgumentNullException.ThrowIfNull(commit);
+        if (next is not IDisplayOperationLifetime) throw new ArgumentException("显示器候选无法报告未决操作。", nameof(next));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (display is not null || (await ReadCurrentAsync(ct).ConfigureAwait(false)).HasSession)
+                throw new InvalidOperationException("当前正在使用画面操作，无法启用显示器候选。");
+            var state = await keyboard.GetStateAsync(ct).ConfigureAwait(false);
+            if (state.ProcessState != DeskLinkProcessState.Running || !state.NativeControlAvailable || state.Revision < 0 ||
+                MultiPeerDisplayIntentGuard.IsInputOnlyState(state))
+                throw new InvalidOperationException("当前键鼠状态不可用于启用显示器候选。");
+            await promote(ct).ConfigureAwait(false);
+            commit(() => { displayGuard.RecordHandled(state.Revision); display = next; trackObservationBlockedFocus = true; allowDisconnectedHostAnchor = allowDisconnectedHost; },
+                () => { display = null; trackObservationBlockedFocus = false; allowDisconnectedHostAnchor = false; });
+        }
+        finally { gate.Release(); }
+    }
+
+    // Remove only the exact host-owned display under the same gate that
+    // serializes focus and preview work. Unknown/pending operations stay owned.
+    internal async Task RemoveCandidateDisplayAsync(IUnifiedDisplayControl expected, CancellationToken ct)
+        => await RemoveCandidateDisplayCoreAsync(expected, null, ct).ConfigureAwait(false);
+
+    internal async Task RemoveCandidateDisplayAfterManualCheckAsync(IUnifiedDisplayControl expected, Func<bool> releaseUnknown, CancellationToken ct)
+        => await RemoveCandidateDisplayCoreAsync(expected, releaseUnknown ?? throw new ArgumentNullException(nameof(releaseUnknown)), ct).ConfigureAwait(false);
+
+    private async Task RemoveCandidateDisplayCoreAsync(IUnifiedDisplayControl expected, Func<bool>? releaseUnknown, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!ReferenceEquals(display, expected)) throw new InvalidOperationException("显示器会话已变化。 ");
+            if (display is IDisplayOperationLifetime { HasUnresolvedOperation: true } &&
+                (releaseUnknown is null || !releaseUnknown() || display is IDisplayOperationLifetime { HasUnresolvedOperation: true }))
+                throw new InvalidOperationException("显示器操作尚未确认，请等待或检查画面。 ");
+            display = null;
+            focusBlockedByDisplayRevision = null;
+            trackObservationBlockedFocus = false;
+            allowDisconnectedHostAnchor = false;
+        }
+        finally { gate.Release(); }
+    }
+#endif
+
     public async Task<DeskflowPreviewState> BeginAsync(string viewer, string peer, CancellationToken ct = default)
     {
         if (!peers.Contains(peer) || viewer != host && viewer != peer) throw new UnauthorizedAccessException("The viewer and peer are not an approved pair.");
@@ -33,6 +91,10 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            // An already delivered display operation may still reach the screen.
+            // Do not start a fresh preview handoff until it has finished.
+            if (display is IDisplayOperationLifetime { HasUnresolvedOperation: true })
+                throw new InvalidOperationException("显示器切换尚未结束，暂时无法开始预览操作。");
 #if NIAN_FENCE_RESEARCH
             RequireNoEmergency();
 #endif
@@ -134,7 +196,51 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         finally { gate.Release(); }
     }
 
-    public async Task<DeskLinkSwitchResult> SwitchNormalAsync(string requester, string target, CancellationToken ct = default)
+    public Task<DeskLinkSwitchResult> SwitchNormalAsync(string requester, string target, CancellationToken ct = default) =>
+        SwitchNormalCoreAsync(requester, target, null, null, ct);
+
+#if NIAN_EDGE_RESEARCH && DISPLAY_LINK_CANDIDATE && NIAN_EDGE_SYNTHETIC_FIXTURE
+    // Fixture-only entry into the real serial coordinator. Production edge
+    // dispatch remains disabled; the caller must consume its one-shot request.
+    internal async Task<DeskLinkSwitchResult> SwitchEdgeFixtureAsync(string requester, string target, string expectedActive,
+        long expectedRevision, Func<bool> leaseCurrent, CancellationToken ct,
+        Func<string, string, long, long, CancellationToken, Task<DeskLinkSwitchResult>>? edgeSwitch = null)
+    {
+        ArgumentNullException.ThrowIfNull(leaseCurrent);
+        if (requester != host || target != host && !peers.Contains(target)) throw new UnauthorizedAccessException("Synthetic edge target is invalid.");
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!leaseCurrent()) throw new InvalidOperationException("Synthetic edge lease is no longer current.");
+            return await SwitchNormalInsideAsync(requester, target, expectedActive, expectedRevision, ct, edgeSwitch).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
+#endif
+
+#if DISPLAY_LINK_CANDIDATE
+    internal sealed class FocusChangedBeforeReturnException() : InvalidOperationException("键鼠位置已变化，请重新操作。 ");
+
+    // Keep inspection and closing of this exact display in the same serial
+    // domain as focus events and display completion. The supplied return
+    // delegate already owns the gate and must not be retained by the caller.
+    internal async Task WithCandidateDisplayGateAsync(IUnifiedDisplayControl expected,
+        Func<Func<string, long, CancellationToken, Task<DeskLinkSwitchResult>>, Task> action, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(action);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!ReferenceEquals(display, expected)) throw new InvalidOperationException("显示器会话已变化。 ");
+            await action((active, revision, token) => SwitchNormalInsideAsync(host, host, active, revision, token)).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
+#endif
+
+    private async Task<DeskLinkSwitchResult> SwitchNormalCoreAsync(string requester, string target, string? expectedActive, long? expectedRevision, CancellationToken ct)
     {
         if (requester != host && !peers.Contains(requester) || target != host && !peers.Contains(target) ||
             requester != host && target != host && target != requester)
@@ -142,18 +248,45 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         await gate.WaitAsync(ct);
         try
         {
+            return await SwitchNormalInsideAsync(requester, target, expectedActive, expectedRevision, ct).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
+
+    // Caller holds gate, either through the public switch path or the
+    // candidate display inspection/return transaction above.
+    private async Task<DeskLinkSwitchResult> SwitchNormalInsideAsync(string requester, string target, string? expectedActive, long? expectedRevision, CancellationToken ct
+#if NIAN_EDGE_RESEARCH && DISPLAY_LINK_CANDIDATE && NIAN_EDGE_SYNTHETIC_FIXTURE
+        , Func<string, string, long, long, CancellationToken, Task<DeskLinkSwitchResult>>? edgeSwitch = null
+#endif
+        )
+    {
             ObjectDisposedException.ThrowIf(disposed, this);
 #if NIAN_FENCE_RESEARCH
             RequireNoEmergency();
 #endif
+#if DISPLAY_LINK_CANDIDATE
+            // Do not let preview teardown move focus before the conditional
+            // return has checked its captured keyboard state.
+            if (expectedActive is not null && current is not null && (await ReadCurrentAsync(ct)).HasSession)
+                throw new FocusChangedBeforeReturnException();
+#endif
             await PrepareNormalSwitchInsideAsync(requester, ct);
             var state = await keyboard.GetStateAsync(ct);
+#if DISPLAY_LINK_CANDIDATE
+            if (expectedActive is not null && (state.ActiveComputer != expectedActive || state.Revision != expectedRevision))
+                throw new FocusChangedBeforeReturnException();
+#endif
             if (state.ProcessState != DeskLinkProcessState.Running || !state.NativeControlAvailable || state.Revision < 0 ||
                 state.ActiveComputer is null || state.ActiveComputer != host && !peers.Contains(state.ActiveComputer) ||
                 requester != host && state.ActiveComputer != host && state.ActiveComputer != requester ||
                 target != host && !state.ConnectedComputers.Contains(target, StringComparer.Ordinal))
                 throw new InvalidOperationException("The keyboard is unavailable or controlled by another device.");
-            var result = await keyboard.SwitchIfCurrentAsync(target, state.ActiveComputer, state.Revision, ct);
+            var result =
+#if NIAN_EDGE_RESEARCH && DISPLAY_LINK_CANDIDATE && NIAN_EDGE_SYNTHETIC_FIXTURE
+                edgeSwitch is not null ? await edgeSwitch(target, state.ActiveComputer, state.Revision, state.SessionStateVersion, ct) :
+#endif
+                await keyboard.SwitchIfCurrentAsync(target, state.ActiveComputer, state.Revision, ct);
             if (!result.Ok || !result.InputTransferred || result.ActiveComputer != target) return result;
             DeskLinkState after;
             try { after = await keyboard.GetStateAsync(ct); }
@@ -161,18 +294,34 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
             { return result with { Ok = false, InputTransferred = false, ActiveComputer = null, VideoStatus = "notAttempted", Error = "键鼠状态无法确认，未切换画面。" }; }
             if (after.Revision < state.Revision || after.ActiveComputer != target || !after.NativeControlAvailable || after.ProcessState != DeskLinkProcessState.Running)
                 return result with { Ok = false, InputTransferred = false, ActiveComputer = after.ActiveComputer, VideoStatus = "notAttempted", Error = "键鼠状态已变化，未切换画面。" };
+            if (display is null) { displayGuard.RecordHandled(after.Revision); return result; }
+            if (MultiPeerDisplayIntentGuard.IsInputOnlyState(after))
+            {
+                displayGuard.RecordPreview(after.DisplaySuppressedThroughRevision);
+                displayGuard.RecordPreview(after.Revision);
+                return result with { Ok = false, VideoStatus = "notAttempted", Error = "键鼠已交接，但当前状态仍禁止显示器联动。" };
+            }
             displayGuard.RecordHandled(after.Revision);
-            if (display is null) return result;
+#if DISPLAY_LINK_CANDIDATE
+            if (trackObservationBlockedFocus && display is MultiScreenDisplayCoordinator blockedDisplay && blockedDisplay.IsBlockedForTarget(target))
+            {
+                focusBlockedByDisplayRevision = after.Revision;
+                return result with { Ok = false, VideoStatus = "acceptedUnverified", Error = "显示器画面尚未确认，确认后将检查当前键鼠目标。" };
+            }
+            focusBlockedByDisplayRevision = null;
+#endif
             try
             {
                 var outcome = await display.ApplyAsync(target, ct);
                 var status = outcome.Status is "verified" or "acceptedUnverified" or "failed" or "disabled" ? outcome.Status : "failed";
+#if DISPLAY_LINK_CANDIDATE
+                if ((status is "verified" or "acceptedUnverified") && outcome.DriverFinished && display is MultiScreenDisplayCoordinator successfulDisplay)
+                    successfulDisplay.SetReconciliationError(null);
+#endif
                 return result with { Ok = status is "verified" or "disabled", VideoStatus = status, Error = outcome.Error };
             }
             catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
             { return result with { Ok = false, VideoStatus = "failed", Error = "键鼠已交接，但显示器切换未确认。" }; }
-        }
-        finally { gate.Release(); }
     }
 
     private async Task PrepareNormalSwitchInsideAsync(string requester, CancellationToken ct)
@@ -199,11 +348,54 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
             var preview = await ReadCurrentAsync(ct);
             var state = await keyboard.GetStateAsync(ct);
             if (preview.HasSession) displayGuard.RecordPreview(state.Revision);
-            if (displayGuard.Accept(change, state, preview.HasSession) && display is not null)
-                await display.ApplyAsync(change.ActiveComputer, ct);
+            if (
+#if DISPLAY_LINK_CANDIDATE
+                (allowDisconnectedHostAnchor ? displayGuard.AcceptHostAnchor(change, state, preview.HasSession) : displayGuard.Accept(change, state, preview.HasSession))
+#else
+                displayGuard.Accept(change, state, preview.HasSession)
+#endif
+                && display is not null)
+            {
+#if DISPLAY_LINK_CANDIDATE
+                if (trackObservationBlockedFocus && display is MultiScreenDisplayCoordinator blockedDisplay && blockedDisplay.IsBlockedForTarget(change.ActiveComputer))
+                {
+                    focusBlockedByDisplayRevision = change.Revision;
+                    return;
+                }
+                focusBlockedByDisplayRevision = null;
+#endif
+                var outcome = await display.ApplyAsync(change.ActiveComputer, ct);
+#if DISPLAY_LINK_CANDIDATE
+                if ((outcome.Status is "verified" or "acceptedUnverified") && outcome.DriverFinished && display is MultiScreenDisplayCoordinator successfulDisplay)
+                    successfulDisplay.SetReconciliationError(null);
+#endif
+            }
         }
         finally { gate.Release(); }
     }
+
+#if DISPLAY_LINK_CANDIDATE
+    // One bounded retry after a human observation resolves a completed screen
+    // operation. The manager serializes this with new focus events and refuses
+    // to touch a graph that was replaced or stopped in the meantime.
+    internal async Task<DisplaySwitchOutcome?> ReconcileAfterDisplayObservationAsync(IUnifiedDisplayControl expected, CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (disposed || !ReferenceEquals(display, expected) || focusBlockedByDisplayRevision is not { } blockedRevision) return null;
+            var preview = await ReadCurrentAsync(ct).ConfigureAwait(false);
+            var state = await keyboard.GetStateAsync(ct).ConfigureAwait(false);
+            focusBlockedByDisplayRevision = null;
+            if (state.ActiveComputer is not { } target || state.Revision != blockedRevision) return null;
+            var change = new FocusChangedEvent(target, state.Revision);
+            if (displayGuard.AcceptAfterObservation(change, state, preview.HasSession))
+                return await expected.ApplyAsync(target, ct).ConfigureAwait(false);
+            return null;
+        }
+        finally { gate.Release(); }
+    }
+#endif
 
     private async Task<DeskflowPreviewState> ReadCurrentAsync(CancellationToken ct)
     {

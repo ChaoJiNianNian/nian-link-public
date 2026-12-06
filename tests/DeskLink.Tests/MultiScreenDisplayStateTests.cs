@@ -5,6 +5,20 @@ namespace DeskLink.Tests;
 public sealed class MultiScreenDisplayStateTests
 {
     [Fact]
+    public void SourceRemainsAvailableOnlyDuringItsConfirmedSwitch()
+    {
+        var state = Create();
+        Assert.False(state.IsPendingConfirmedSource("left", "desktop"));
+        state.ConfirmVisible("left", "desktop");
+        var command = state.Begin("left", "mac", "mac", 1)!;
+        Assert.True(state.IsPendingConfirmedSource("left", "desktop"));
+        Assert.False(state.IsPendingConfirmedSource("left", "mac"));
+        Assert.False(state.IsPendingConfirmedSource("right", "desktop"));
+        state.Complete(command.Id, "acceptedUnverified");
+        Assert.False(state.IsPendingConfirmedSource("left", "desktop"));
+        Assert.False(state.IsPendingConfirmedSource("left", "mac"));
+    }
+    [Fact]
     public void SharedDesktopMacMonitorSwitchDoesNotChangeMacSmallScreenOrLaptopScreen()
     {
         var topology = MultiScreenTopology.Create("desktop", ["laptop", "mac"],

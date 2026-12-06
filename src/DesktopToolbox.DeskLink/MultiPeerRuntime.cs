@@ -2,6 +2,7 @@ using System.Net;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Runtime.CompilerServices;
 using DesktopToolbox.DeskLink.Collaboration;
 using DesktopToolbox.DeskLink.Collaboration.LivePreview;
 using DesktopToolbox.DeskLink.Coordination;
@@ -23,13 +24,97 @@ public interface IMultiPeerKeyboardFocusEvents
 {
     event EventHandler<FocusChangedEvent>? FocusChanged;
 }
+#if DISPLAY_LINK_CANDIDATE
+// Internal loopback research owner only. BeginClose fences new admission; it
+// does not cancel or claim completion of a previously admitted operation.
+internal interface ICandidateAnchorLifetime : IUnifiedDisplayControl, IDisplayOperationLifetime
+{
+    ICandidateAnchorAdmission Admission { get; }
+    void BeginClose();
+}
+
+// Immutable binding derived from the confirmed single-screen setup.
+internal sealed record CandidateAnchorMapping(string ScreenId, string Host, string Peer, string MonitorId, uint HostInput, uint PeerInput);
+internal interface IConfiguredCandidateAnchor : ICandidateAnchorLifetime
+{
+    CandidateAnchorMapping Mapping { get; }
+    // A single owner controls one screen and may map several paired devices.
+    // Existing one-peer owners retain their original contract.
+    IReadOnlyList<CandidateAnchorMapping> Mappings => [Mapping];
+    Task<DisplaySwitchOutcome?> WaitForTerminalAsync(CancellationToken ct);
+}
+
+// Only a stopped owner with no live helper may release an unknown result
+// after the person has checked their keyboard and physical display.
+internal interface ICandidateAnchorManualRecovery
+{
+    bool TryReleaseUnknownAfterUserCheck();
+}
+
+// Candidates receive only the admission capability, not runtime lifecycle controls.
+internal interface ICandidateAnchorAdmission
+{
+    bool TryAdmit(Action admission);
+    bool TryAdmit(string target, Action admission) => TryAdmit(admission);
+}
+#endif
 public sealed record MultiPeerDeviceEndpoint(string Name, string Platform, int DataPort);
 public sealed record MultiPeerClipboardState(bool LocalEnabled, bool RemoteEnabled, bool Connected);
 public sealed record MultiPeerCaptureDemand(bool Requested, int Width, int Height, int RefreshSeconds, Guid? RequestId);
 
 /// <summary>Owns isolated multi-device components. LAN binding and product integration remain disabled.</summary>
-public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
+public sealed partial class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
 {
+#if DISPLAY_LINK_CANDIDATE
+    // A per-run, loopback-research admission fence. The callback must perform
+    // only a bounded synchronous admission, never wait for a driver or process.
+    private sealed class CandidateAnchorAdmission : ICandidateAnchorAdmission
+    {
+        private readonly object gate = new();
+        private bool enabled, closed;
+        private Func<string, bool>? validateTarget;
+        internal void SetTargetValidator(Func<string, bool> validator)
+        {
+            ArgumentNullException.ThrowIfNull(validator);
+            lock (gate)
+            {
+                if (enabled || closed || validateTarget is not null) throw new InvalidOperationException("The candidate admission is already configured.");
+                validateTarget = validator;
+            }
+        }
+        internal void Enable()
+        {
+            lock (gate)
+            {
+                if (closed) throw new InvalidOperationException("The candidate admission was closed.");
+                enabled = true;
+            }
+        }
+        internal void Close() { lock (gate) closed = true; }
+        public bool TryAdmit(Action admission)
+        {
+            ArgumentNullException.ThrowIfNull(admission);
+            lock (gate)
+            {
+                if (closed || !enabled || validateTarget is not null) return false;
+                admission();
+                return true;
+            }
+        }
+        public bool TryAdmit(string target, Action admission)
+        {
+            ArgumentNullException.ThrowIfNull(admission);
+            lock (gate)
+            {
+                if (closed || !enabled) return false;
+                try { if (validateTarget is not null && !validateTarget(target)) return false; }
+                catch (Exception) { return false; }
+                admission();
+                return true;
+            }
+        }
+    }
+#endif
     private readonly MultiDeviceCredentialVault vault;
     private readonly string root, hostName;
     private readonly IPAddress address;
@@ -37,12 +122,30 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
     private readonly int controlPort, dataPortBase;
     private readonly Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard;
     private readonly IUnifiedDisplayControl? displayControl;
+    private readonly Func<IMultiPeerKeyboard, IUnifiedDisplayControl>? candidateDisplayFactory;
+#if DISPLAY_LINK_CANDIDATE
+    private readonly Func<IMultiPeerKeyboard, ICandidateAnchorAdmission, ICandidateAnchorLifetime>? candidateAnchorFactory;
+    private CandidateAnchorAdmission? activeAnchorAdmission;
+    private ICandidateAnchorLifetime? activeAnchor;
+    private IUnifiedDisplayControl? activeHostAnchorDisplay;
+    private string? activeAnchorError;
+    private CancellationTokenSource? anchorOnlyStopBlockedLifetime;
+#endif
+    private readonly Func<IMultiPeerKeyboard, CandidateDisplaySession>? candidateGraphFactory;
+    private readonly Func<TrustedDeviceIdentity, DisplayOfferCandidate?>? candidateOfferFactory;
+    private readonly ConditionalWeakTable<IUnifiedDisplayControl, object> usedCandidateDisplays = new();
+#if DISPLAY_LINK_CANDIDATE
+    // Only this runtime can record that a receipt actually survived the full
+    // disabled-draft write and its post-write checks.
+    private readonly ConditionalWeakTable<WindowsDisplaySetupHostService.ConfirmedDraft, object> boundSetupReceipts = new();
+#endif
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly List<(MultiPeerDeviceEndpoint Endpoint, CollaborationServer Server)> data = [];
     private readonly Dictionary<string, MultiPeerFileSettings> peerSettings = new(StringComparer.Ordinal);
     private MultiScreenConfiguration? memoryScreens;
     private readonly MultiPeerSettingsStore? settingsStore;
     private readonly ConcurrentDictionary<long, TaskCompletionSource> operations = new();
+    private CandidateDisplaySession? activeDisplayGraph;
     private long nextOperation;
     private CancellationTokenSource? activeLifetime;
     private MultiPeerDeviceEndpoint[] publishedDevices = [];
@@ -63,7 +166,12 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
     public IReadOnlyList<MultiPeerDeviceEndpoint> Devices => Volatile.Read(ref publishedDevices).ToArray();
     public int ControlPort => control?.Port ?? 0;
     public string? CertificateSha256 => control?.CertificateSha256;
-    public string? LastError => Volatile.Read(ref lastError);
+    public string? LastError =>
+#if DISPLAY_LINK_CANDIDATE
+        Volatile.Read(ref activeDisplayGraph)?.ReconciliationError ??
+        Volatile.Read(ref activeAnchorError) ??
+#endif
+        Volatile.Read(ref lastError);
     public HostNetworkLossStatus NetworkLossStatus => (HostNetworkLossStatus)Volatile.Read(ref networkLossStatus);
     public bool OwnsLiveKeyboardProcess(int processId) => keyboard is MultiPeerKeyboardSession owned && owned.OwnsLiveProcess(processId);
 
@@ -142,11 +250,93 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
                 hostName, peers, binding), binding, settingsStore, displayControl);
     }
 
+    // Test-only session-scope injection. It is loopback-only and does not enable
+    // LAN display endpoints or dispatch commands to any hardware by itself.
+    internal static MultiPeerRuntime CreateForDisplayCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<IMultiPeerKeyboard, IUnifiedDisplayControl> createDisplay)
+    {
+        ArgumentNullException.ThrowIfNull(createDisplay);
+        return new MultiPeerRuntime(vault, root, hostName, IPAddress.Loopback, 0, 0, createKeyboard,
+            null, null, null, createDisplay);
+    }
+
+#if DISPLAY_LINK_CANDIDATE
+    // Research only: no LAN listener, UI entry or real display bridge is wired here.
+    internal static MultiPeerRuntime CreateForLoopbackAnchorCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<IMultiPeerKeyboard, ICandidateAnchorAdmission, ICandidateAnchorLifetime> createAnchor)
+    {
+        ArgumentNullException.ThrowIfNull(createAnchor);
+        return new MultiPeerRuntime(vault, root, hostName, IPAddress.Loopback, 0, 0, createKeyboard,
+            null, null, null, candidateAnchorFactory: createAnchor);
+    }
+#endif
+
+    // Only callers with an explicitly approved private interface and a fully
+    // constructed, per-session graph can opt into this internal test path.
+    // It is not used by the product UI or by the normal LAN factory.
+    internal static MultiPeerRuntime CreateForLanDisplayGraphCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        VerifiedLanBinding binding, Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<IMultiPeerKeyboard, CandidateDisplaySession> createGraph, MultiPeerSettingsStore? settingsStore = null,
+        int controlPort = 0, int dataPortBase = 0)
+    {
+        ArgumentNullException.ThrowIfNull(binding); ArgumentNullException.ThrowIfNull(createGraph);
+        if (!binding.IsStillAvailableForDisplay()) throw new InvalidOperationException("The approved display LAN interface is unavailable.");
+        return new(vault, root, hostName, binding.Address, controlPort, dataPortBase, createKeyboard, binding, settingsStore, null,
+            candidateGraphFactory: createGraph);
+    }
+
+    // Loopback-only factories allow transport/focus integration testing without
+    // exposing a listener on the user's LAN or invoking native hardware.
+    internal static MultiPeerRuntime CreateForLoopbackDisplayGraphCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<IMultiPeerKeyboard, CandidateDisplaySession> createGraph, MultiPeerSettingsStore? settingsStore = null,
+        int controlPort = 0, int dataPortBase = 0)
+    {
+        ArgumentNullException.ThrowIfNull(createGraph);
+        return new(vault, root, hostName, IPAddress.Loopback, controlPort, dataPortBase, createKeyboard, null, settingsStore, null,
+            candidateGraphFactory: createGraph);
+    }
+
+    internal static MultiPeerRuntime CreateForLoopbackDisplaySetupCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<TrustedDeviceIdentity, DisplayOfferCandidate?> createOffer, MultiPeerSettingsStore? settingsStore = null,
+        int controlPort = 0, int dataPortBase = 0)
+    {
+        ArgumentNullException.ThrowIfNull(createOffer);
+        return new(vault, root, hostName, IPAddress.Loopback, controlPort, dataPortBase, createKeyboard, null, settingsStore, null,
+            candidateOfferFactory: createOffer);
+    }
+
+    // Setup is a distinct isolated runtime phase: it shares the existing data
+    // endpoint and settings, but cannot also host a display execution graph.
+    internal static MultiPeerRuntime CreateForLanDisplaySetupCandidate(MultiDeviceCredentialVault vault, string root, string hostName,
+        VerifiedLanBinding binding, Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
+        Func<TrustedDeviceIdentity, DisplayOfferCandidate?> createOffer, MultiPeerSettingsStore? settingsStore = null,
+        int controlPort = 0, int dataPortBase = 0)
+    {
+        ArgumentNullException.ThrowIfNull(binding); ArgumentNullException.ThrowIfNull(createOffer);
+        if (!binding.IsStillAvailableForDisplay()) throw new InvalidOperationException("The approved display LAN interface is unavailable.");
+        return new(vault, root, hostName, binding.Address, controlPort, dataPortBase, createKeyboard, binding, settingsStore, null,
+            candidateOfferFactory: createOffer);
+    }
+
     private MultiPeerRuntime(MultiDeviceCredentialVault vault, string root, string hostName, IPAddress address,
         int controlPort, int dataPortBase, Func<IReadOnlyList<TrustedDeviceIdentity>, IMultiPeerKeyboard> createKeyboard,
-        VerifiedLanBinding? binding, MultiPeerSettingsStore? settingsStore, IUnifiedDisplayControl? displayControl)
+        VerifiedLanBinding? binding, MultiPeerSettingsStore? settingsStore, IUnifiedDisplayControl? displayControl,
+        Func<IMultiPeerKeyboard, IUnifiedDisplayControl>? candidateDisplayFactory = null,
+        Func<IMultiPeerKeyboard, CandidateDisplaySession>? candidateGraphFactory = null,
+        Func<TrustedDeviceIdentity, DisplayOfferCandidate?>? candidateOfferFactory = null
+#if DISPLAY_LINK_CANDIDATE
+        , Func<IMultiPeerKeyboard, ICandidateAnchorAdmission, ICandidateAnchorLifetime>? candidateAnchorFactory = null
+#endif
+        )
     {
         this.vault = vault ?? throw new ArgumentNullException(nameof(vault));
+#if DISPLAY_LINK_CANDIDATE
+        this.candidateAnchorFactory = candidateAnchorFactory;
+#endif
         if (!Path.IsPathFullyQualified(root)) throw new ArgumentException("An absolute runtime path is required.", nameof(root));
         DeskflowProfile.ValidateName(hostName);
         if (address is null || !IPAddress.IsLoopback(address) && (binding is null || !binding.Address.Equals(address)))
@@ -158,6 +348,11 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         lanBinding = binding;
         this.settingsStore = settingsStore;
         this.displayControl = displayControl;
+        this.candidateDisplayFactory = candidateDisplayFactory;
+        this.candidateGraphFactory = candidateGraphFactory;
+        if (candidateOfferFactory is not null && (candidateGraphFactory is not null || candidateDisplayFactory is not null || displayControl is not null))
+            throw new ArgumentException("Display setup and execution candidates require separate sessions.");
+        this.candidateOfferFactory = candidateOfferFactory;
         this.controlPort = controlPort; this.dataPortBase = dataPortBase;
         this.createKeyboard = createKeyboard ?? throw new ArgumentNullException(nameof(createKeyboard));
     }
@@ -187,7 +382,41 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
                 activeLifetime = new CancellationTokenSource();
                 keyboard = createKeyboard(peers.ToArray());
                 await keyboard.StartAsync(ct);
-                previewManager = new MultiPeerPreviewManager(hostName, peers.Select(x => x.Name), keyboard, display: displayControl);
+                var sessionGraph = candidateGraphFactory?.Invoke(keyboard);
+                activeDisplayGraph = sessionGraph;
+                if (candidateGraphFactory is not null && (sessionGraph is null || sessionGraph.PeerEndpoints is null ||
+                    sessionGraph.PeerEndpoints.Any(item => !peers.Any(peer => peer.Name == item.Key) ||
+                        item.Value is null || !item.Value.IsBoundTo(vault, item.Key))))
+                    throw new InvalidOperationException("The candidate display endpoints do not match the approved session.");
+                if (sessionGraph is not null && !await sessionGraph.AreGrantsCurrentAsync(vault, hostName, ct).ConfigureAwait(false))
+                    throw new UnauthorizedAccessException("显示器候选的设备授权已变化，请重新配置。");
+                var sessionDisplay = sessionGraph?.Display ?? (candidateDisplayFactory is null ? displayControl : candidateDisplayFactory(keyboard));
+#if DISPLAY_LINK_CANDIDATE
+                if (candidateAnchorFactory is not null)
+                {
+                    var admission = new CandidateAnchorAdmission();
+                    activeAnchorAdmission = admission;
+                    activeAnchor = candidateAnchorFactory(keyboard, admission) ?? throw new InvalidOperationException("The anchor candidate must fence new display commands.");
+                    if (!ReferenceEquals(activeAnchor.Admission, admission)) throw new InvalidOperationException("The anchor candidate has a different admission fence.");
+                    sessionDisplay = activeAnchor;
+                }
+#endif
+                var candidateDisplayRequested = candidateDisplayFactory is not null || candidateGraphFactory is not null;
+#if DISPLAY_LINK_CANDIDATE
+                candidateDisplayRequested |= candidateAnchorFactory is not null;
+#endif
+                if (candidateDisplayRequested && sessionDisplay is not IDisplayOperationLifetime)
+                    throw new InvalidOperationException("The candidate display must report unresolved operations.");
+                if (candidateDisplayRequested)
+                {
+                    // An object tied to an earlier keyboard/session cannot be rebound
+                    // to a newer one, even if the factory accidentally returns it.
+                    // This does not prove that old native operations have drained.
+                    if (usedCandidateDisplays.TryGetValue(sessionDisplay!, out _))
+                        throw new InvalidOperationException("The candidate display belongs to an earlier session.");
+                    usedCandidateDisplays.Add(sessionDisplay!, new object());
+                }
+                previewManager = new MultiPeerPreviewManager(hostName, peers.Select(x => x.Name), keyboard, display: sessionDisplay);
                 if (keyboard is IMultiPeerKeyboardFocusEvents focusEvents) focusEvents.FocusChanged += OnKeyboardFocus;
                 var controlRoot = Path.Combine(root, "control");
                 RejectLinks(controlRoot);
@@ -204,9 +433,28 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
                 {
                     var port = dataPortBase == 0 ? 0 : dataPortBase + peer.Slot - 1;
                     var saved = GetPeerSettings(peer.Name);
-                    var endpoint = lanBinding is null
-                        ? MultiPeerCollaborationEndpoint.Create(vault, peer.Name, Path.Combine(root, "data"), cert, address, port, saved.ReceiveDirectory, saved.Shares)
-                        : MultiPeerCollaborationEndpoint.CreateForLan(vault, peer.Name, Path.Combine(root, "data"), cert, lanBinding, port, saved.ReceiveDirectory, saved.Shares);
+                    var offerEndpoint = candidateOfferFactory?.Invoke(peer);
+                    if (candidateOfferFactory is not null && (offerEndpoint is null || !offerEndpoint.IsBoundTo(vault, peer.Name)))
+                        throw new UnauthorizedAccessException("显示器提议与当前配对设备不匹配。");
+                    var endpoint = sessionGraph is not null && sessionGraph.PeerEndpoints.TryGetValue(peer.Name, out var displayEndpoint)
+                        ? lanBinding is null
+                            ? MultiPeerCollaborationEndpoint.CreateForDisplayCandidate(vault, peer.Name, Path.Combine(root, "data"), cert,
+                                displayEndpoint, port, saved.ReceiveDirectory, saved.Shares)
+                            : MultiPeerCollaborationEndpoint.CreateForLanDisplayCandidate(vault, peer.Name, Path.Combine(root, "data"), cert,
+                                lanBinding, port, displayEndpoint, saved.ReceiveDirectory, saved.Shares)
+                        : offerEndpoint is not null
+                            ? lanBinding is null
+                                ? MultiPeerCollaborationEndpoint.CreateForDisplayOfferCandidate(vault, peer.Name, Path.Combine(root, "data"), cert,
+                                    offerEndpoint, port, saved.ReceiveDirectory, saved.Shares)
+                                : MultiPeerCollaborationEndpoint.CreateForLanDisplayOfferCandidate(vault, peer.Name, Path.Combine(root, "data"), cert,
+                                    lanBinding, port, offerEndpoint, saved.ReceiveDirectory, saved.Shares)
+                        : lanBinding is null
+                            ? MultiPeerCollaborationEndpoint.Create(vault, peer.Name, Path.Combine(root, "data"), cert, address, port, saved.ReceiveDirectory, saved.Shares)
+                            : MultiPeerCollaborationEndpoint.CreateForLan(vault, peer.Name, Path.Combine(root, "data"), cert, lanBinding, port, saved.ReceiveDirectory, saved.Shares);
+#if DISPLAY_LINK_CANDIDATE
+                    if (sessionGraph is not null && sessionGraph.PeerEndpoints.TryGetValue(peer.Name, out var observationEndpoint))
+                        endpoint.BindDisplayObservations(sessionGraph, observationEndpoint, peer.Name, () => ReconcileAfterObservationAsync(sessionGraph));
+#endif
                     // Track before startup so a failed bind is still disposed.
                     var item = new MultiPeerDeviceEndpoint(peer.Name, peer.Platform, 0);
                     data.Add((item, endpoint));
@@ -214,6 +462,8 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
                     endpoint.SetLocalClipboardEnabled(saved.ClipboardEnabled);
                     data[^1] = (item with { DataPort = endpoint.Port }, endpoint);
                 }
+                if (sessionGraph is not null && !await sessionGraph.AreGrantsCurrentAsync(vault, hostName, ct).ConfigureAwait(false))
+                    throw new UnauthorizedAccessException("显示器候选的设备授权已变化，请重新配置。");
                 var activeSettings = peers.Select(x => PeerSettingsKey(x.Name)).ToHashSet(StringComparer.Ordinal);
                 foreach (var key in peerSettings.Keys.Where(x => !activeSettings.Contains(x)).ToArray()) peerSettings.Remove(key);
                 if (settingsStore is not null) await settingsStore.RetainAsync(activeSettings, ct);
@@ -228,6 +478,9 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
                     networkWatchLifetime = new CancellationTokenSource();
                     networkWatch = WatchNetworkAsync(networkWatchLifetime.Token, CaptureNetworkLoss());
                 }
+#if DISPLAY_LINK_CANDIDATE
+                activeAnchorAdmission?.Enable();
+#endif
             }
             catch (Exception startupError)
             {
@@ -245,8 +498,24 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         await gate.WaitAsync(ct);
         try
         {
+#if DISPLAY_LINK_CANDIDATE
+            await ReturnHostAnchorInsideAsync(null, ct, returnUnrelated: true, retire: true).ConfigureAwait(false);
+#endif
             manualStopLifetime = activeLifetime;
-            try { await StopInsideAsync(); }
+            try
+            {
+#if DISPLAY_LINK_CANDIDATE
+                var anchorOnlyRefusal = activeLifetime is not null && ReferenceEquals(anchorOnlyStopBlockedLifetime, activeLifetime) &&
+                    NetworkLossStatus == HostNetworkLossStatus.CleanupUnconfirmed;
+#endif
+                await StopInsideAsync();
+#if DISPLAY_LINK_CANDIDATE
+                // A successful retry proves teardown and keyboard return finished.
+                // Do not clear an unrelated cleanup failure or a lost network.
+                if (anchorOnlyRefusal && (lanBinding is null ? IPAddress.IsLoopback(address) : lanBinding.IsStillAvailableForDisplay()))
+                    Volatile.Write(ref networkLossStatus, (int)HostNetworkLossStatus.None);
+#endif
+            }
             catch { Volatile.Write(ref networkLossStatus, (int)HostNetworkLossStatus.CleanupUnconfirmed); throw; }
         }
         finally { gate.Release(); }
@@ -495,6 +764,20 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    public async Task SetPreviewPreferencesAsync(string peer, bool? view, bool? share, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            _ = GetPeer(peer);
+            var old = GetPeerSettings(peer);
+            await ChangeSettingsAsync(peer, old, old with {
+                ViewPreviewEnabled = view ?? old.ViewPreviewEnabled,
+                SharePreviewEnabled = share ?? old.SharePreviewEnabled }, _ => { }, ct);
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task SetDisplayPreferenceAsync(string peer, MultiPeerMonitorSettings? preference, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -531,6 +814,32 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    public async Task UpdateMonitorGroupSubsetAsync(IReadOnlyDictionary<string, MultiPeerMonitorSettings?> edits, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(edits);
+        var requested = edits.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var peers = data.Select(item => item.Endpoint.Name).ToArray();
+            if (requested.Count == 0 || requested.Keys.Any(name => !peers.Contains(name, StringComparer.Ordinal)))
+                throw new ArgumentException("请选择已连接并选为共屏的设备。", nameof(edits));
+            var current = peers.Select(name => (Name: name, Monitor: GetPeerSettings(name).Monitor))
+                .Where(item => item.Monitor is not null)
+                .ToDictionary(item => item.Name, item => item.Monitor!, StringComparer.Ordinal);
+            _ = MultiPeerMonitorGroup.MergeSubset(hostName, current, requested);
+            var updates = requested.ToDictionary(item => PeerSettingsKey(item.Key), item => item.Value, StringComparer.Ordinal);
+            if (settingsStore is not null) await settingsStore.SetMonitorsAsync(updates, ct);
+            else foreach (var (key, monitor) in updates)
+            {
+                var old = peerSettings.TryGetValue(key, out var value) ? value : new MultiPeerFileSettings();
+                peerSettings[key] = old with { Monitor = monitor };
+            }
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task<MultiScreenLayout?> GetScreenTopologyAsync(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -538,13 +847,214 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var configuration = (settingsStore?.GetScreenConfiguration() ?? memoryScreens)?.ValidateAndCopy();
+            // Settings are tied to pairing grants, not merely device names. A live
+            // revocation/re-pair can happen without rebuilding this runtime.
+            // Hide stale mappings rather than silently transfer them to the new grant.
+            if (configuration is not null && !ScreenGrantsCurrent(configuration))
+            {
+#if DISPLAY_LINK_CANDIDATE
+                if (!string.Equals(configuration.HostName, hostName, StringComparison.Ordinal)) return null;
+                var safe = WithoutStaleScreenGrants(configuration);
+                // Do not invalidate the running owner's configuration while its
+                // display operation is active; expose only a safe projection.
+                if (activeAnchor is null && activeDisplayGraph is null)
+                {
+                    if (settingsStore is not null)
+                        await settingsStore.ReplaceScreenConfigurationIfUnchangedAsync(configuration, safe, ct).ConfigureAwait(false);
+                    else memoryScreens = safe;
+                }
+                configuration = safe;
+#else
+                return null;
+#endif
+            }
             return configuration is null ? null : new(configuration.HostName,
                 Array.AsReadOnly(configuration.Peers.Select(peer => peer.DeviceName).ToArray()), configuration.Screens);
         }
         finally { gate.Release(); }
     }
 
-    public async Task SetScreenTopologyAsync(IReadOnlyList<MultiScreenDefinition> screens, CancellationToken ct)
+    public Task SetScreenTopologyAsync(IReadOnlyList<MultiScreenDefinition> screens, CancellationToken ct) =>
+        SetScreenTopologyCoreAsync(screens, false, ct);
+
+    /// <summary>Creates an initial configuration without replacing an existing, possibly stale grant's configuration.</summary>
+    public Task CreateScreenTopologyIfAbsentAsync(IReadOnlyList<MultiScreenDefinition> screens, CancellationToken ct) =>
+        SetScreenTopologyCoreAsync(screens, true, ct);
+
+#if DISPLAY_LINK_CANDIDATE
+    // The short-lived confirmation can populate a disabled draft only. It does
+    // not prove lasting consent, physical identity or permission to execute DDC.
+    internal async Task BindDisabledPeerScreenDraftAsync(MultiScreenLayout expected,
+        WindowsDisplaySetupHostService.ConfirmedDraft receipt, string expectedHostMonitor, uint expectedHostInput,
+        bool userConfirmedSameScreen, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(expected); ArgumentNullException.ThrowIfNull(receipt);
+        if (!userConfirmedSameScreen) throw new InvalidOperationException("请先核对两台电脑连接同一块显示器。");
+        if (string.IsNullOrWhiteSpace(expectedHostMonitor) || expectedHostInput is 0 or > 255)
+            throw new ArgumentException("主控显示器或接口无效。");
+        receipt.Claim();
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var configuration = (settingsStore?.GetScreenConfiguration() ?? memoryScreens)?.ValidateAndCopy();
+            if (configuration is null || !ScreenGrantsCurrent(configuration) || expected.HostName != configuration.HostName ||
+                !expected.Peers.SequenceEqual(configuration.Peers.Select(peer => peer.DeviceName)) ||
+                expected.Screens.Count != configuration.Screens.Count ||
+                !expected.Screens.Zip(configuration.Screens).All(pair => MultiPeerSettingsStore.SameScreen(pair.First, pair.Second)))
+                throw new InvalidOperationException("屏幕配置或设备授权已变化，请重新读取。");
+            var offer = receipt.Offer;
+            var peerGrant = configuration.Peers.SingleOrDefault(item => receipt.Candidate.IsBoundTo(vault, item.DeviceName))
+                ?? throw new UnauthorizedAccessException("显示器提议设备不属于当前配置。");
+            var endpoint = GetPeer(peerGrant.DeviceName);
+            var screen = configuration.Screens.SingleOrDefault(item => item.ScreenId == offer.ScreenId);
+            var local = screen?.Attachments.SingleOrDefault(item => item.DeviceName == hostName);
+            var remote = screen?.Attachments.SingleOrDefault(item => item.DeviceName == peerGrant.DeviceName);
+            if (candidateOfferFactory is null || !CandidateSetupNetworkIsCurrent() ||
+                NetworkLossStatus != HostNetworkLossStatus.None || !endpoint.OwnsDisplayOffer(receipt.Candidate) ||
+                endpoint.AuthenticatedGrantKey != peerGrant.GrantKey || screen is null || screen.IsBuiltIn ||
+                screen.ManualSwitchOnly || screen.AutoSwitchEnabled || local?.LocalMonitorId != expectedHostMonitor ||
+                local.Input != expectedHostInput || remote?.Input != offer.SelectedInput ||
+                offer.SetupNonce is null || offer.SelectedInput is null || offer.Epoch == Guid.Empty)
+                throw new InvalidOperationException("设备、屏幕或接口已变化，请重新核对。");
+            if (!await receipt.IsCurrentAsync(ct, claim: true).ConfigureAwait(false))
+                throw new InvalidOperationException("显示器核对已失效，请重新发起。");
+            var replacement = screen with { Attachments = screen.Attachments.Select(item => item.DeviceName == peerGrant.DeviceName
+                ? item with { LocalMonitorId = offer.LocalMonitorId } : item).ToArray() };
+            var updated = new MultiScreenConfiguration(configuration.HostName, configuration.Peers,
+                configuration.Screens.Select(item => item.ScreenId == screen.ScreenId ? replacement : item).ToArray()).ValidateAndCopy();
+            if (settingsStore is not null) await settingsStore.ReplaceScreenConfigurationIfUnchangedAsync(configuration, updated, ct).ConfigureAwait(false);
+            else memoryScreens = updated;
+            if (!ScreenGrantsCurrent(updated) || !CandidateSetupNetworkIsCurrent() ||
+                NetworkLossStatus != HostNetworkLossStatus.None || !endpoint.OwnsDisplayOffer(receipt.Candidate) ||
+                !await receipt.IsCurrentAsync(ct).ConfigureAwait(false))
+                throw new InvalidOperationException("设置或配对已变化，未启用的草稿需要重新核对。");
+            boundSetupReceipts.Add(receipt, new object());
+        }
+        finally { gate.Release(); }
+    }
+
+    // Internal loopback factory is test-only; LAN retains its approved binding.
+    private bool CandidateSetupNetworkIsCurrent() => candidateOfferFactory is not null &&
+        (lanBinding is null ? IPAddress.IsLoopback(address) : lanBinding.IsStillAvailableForDisplay());
+
+    /// <summary>Adds one disabled screen without replacing any existing screens or grants.</summary>
+    public async Task AppendDisabledScreenDraftAsync(MultiScreenLayout expected, MultiScreenDefinition addition, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(expected); ArgumentNullException.ThrowIfNull(addition);
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var persisted = (settingsStore?.GetScreenConfiguration() ?? memoryScreens)?.ValidateAndCopy();
+            var configuration = persisted;
+            if (configuration is not null && !ScreenGrantsCurrent(configuration))
+            {
+                if (activeAnchor is not null || activeDisplayGraph is not null || configuration.HostName != hostName)
+                    throw new InvalidOperationException("屏幕配置或设备授权已变化，请重新读取。");
+                configuration = WithoutStaleScreenGrants(configuration);
+            }
+            if (configuration is null || expected.HostName != configuration.HostName ||
+                !expected.Peers.SequenceEqual(configuration.Peers.Select(peer => peer.DeviceName)) ||
+                expected.Screens.Count != configuration.Screens.Count ||
+                !expected.Screens.Zip(configuration.Screens).All(pair => MultiPeerSettingsStore.SameScreen(pair.First, pair.Second)))
+                throw new InvalidOperationException("屏幕配置或设备授权已变化，请重新读取。");
+            if (addition.IsBuiltIn || addition.AutoSwitchEnabled || addition.ManualSwitchOnly || addition.Attachments is null ||
+                addition.Attachments.Count < 2 || addition.Attachments.Count > 5 ||
+                addition.Attachments.Count(item => item.DeviceName == hostName && !string.IsNullOrWhiteSpace(item.LocalMonitorId)) != 1 ||
+                addition.Attachments.Any(item => item.DeviceName != hostName && item.LocalMonitorId is not null))
+                throw new InvalidOperationException("只能追加已确认本机身份、尚未启用的共用屏测试草稿。");
+            var peers = data.Select(item => item.Endpoint.Name).ToArray();
+            var topology = MultiScreenTopology.Create(hostName, peers, configuration.Screens.Append(addition));
+            var attached = topology.Screens.SelectMany(screen => screen.Attachments).Select(item => item.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var grants = peers.Where(attached.Contains).Select(name => new MultiScreenPeerGrant(name, PeerSettingsKey(name))).ToArray();
+            foreach (var grant in grants)
+                if (!string.Equals(GetPeer(grant.DeviceName).AuthenticatedGrantKey, grant.GrantKey, StringComparison.Ordinal) ||
+                    configuration.Peers.FirstOrDefault(old => old.DeviceName == grant.DeviceName) is { } old && old.GrantKey != grant.GrantKey)
+                    throw new InvalidOperationException("设备授权已变化，请重新连接后检查。");
+            if (!await vault.AreGrantKeysCurrentAsync(grants.Select(peer => (peer.DeviceName, peer.GrantKey)).ToArray(), ct).ConfigureAwait(false))
+                throw new InvalidOperationException("配对已变化，请重新连接后检查。");
+            var updated = new MultiScreenConfiguration(hostName, grants, topology.Screens.ToArray()).ValidateAndCopy();
+            if (settingsStore is not null) await settingsStore.ReplaceScreenConfigurationIfUnchangedAsync(persisted!, updated, ct);
+            else memoryScreens = updated;
+            if (!await vault.AreGrantKeysCurrentAsync(updated.Peers.Select(peer => (peer.DeviceName, peer.GrantKey)).ToArray(), ct))
+                throw new InvalidOperationException("配对已变化，测试配置已保留但不可见，请重新连接后检查。");
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>Correct only an unchanged, grant-current disabled draft without touching other screens.</summary>
+    public async Task UpdateDisabledScreenDraftAsync(MultiScreenDefinition expected, MultiScreenDefinition replacement, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(expected); ArgumentNullException.ThrowIfNull(replacement);
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var persisted = (settingsStore?.GetScreenConfiguration() ?? memoryScreens)?.ValidateAndCopy();
+            var configuration = persisted;
+            if (configuration is not null && !ScreenGrantsCurrent(configuration))
+            {
+                if (activeAnchor is not null || activeDisplayGraph is not null || configuration.HostName != hostName)
+                    throw new InvalidOperationException("屏幕配置不可见或设备授权已变化，请重新连接后检查。");
+                configuration = WithoutStaleScreenGrants(configuration);
+            }
+            if (configuration is null)
+                throw new InvalidOperationException("屏幕配置不可见或设备授权已变化，请重新连接后检查。");
+            var old = configuration.Screens.SingleOrDefault(screen => screen.ScreenId == expected.ScreenId);
+            if (old is null || !MultiPeerSettingsStore.SameScreen(old, expected) || old.IsBuiltIn || old.AutoSwitchEnabled || old.ManualSwitchOnly ||
+                replacement.ScreenId != old.ScreenId || replacement.IsBuiltIn || replacement.AutoSwitchEnabled || replacement.ManualSwitchOnly ||
+                replacement.Attachments is null || replacement.Attachments.Count is < 2 or > 5)
+                throw new InvalidOperationException("配置已变化或不是可修改的测试草稿，请重新读取。");
+            if (MultiPeerSettingsStore.SameScreen(old, replacement))
+            {
+                if (!ReferenceEquals(configuration, persisted))
+                {
+                    if (settingsStore is not null) await settingsStore.ReplaceScreenConfigurationIfUnchangedAsync(persisted!, configuration, ct);
+                    else memoryScreens = configuration;
+                }
+                return;
+            }
+            if (activeAnchor is not null || activeDisplayGraph is not null)
+                throw new InvalidOperationException("请先结束当前屏幕联动，再修改连接接口。");
+            var oldHost = old.Attachments.SingleOrDefault(item => item.DeviceName == hostName);
+            var newHost = replacement.Attachments.SingleOrDefault(item => item.DeviceName == hostName);
+            if (oldHost is null || newHost is null || oldHost.LocalMonitorId != newHost.LocalMonitorId || string.IsNullOrWhiteSpace(oldHost.LocalMonitorId))
+                throw new InvalidOperationException("本机显示器身份已变化，请重新检测。 ");
+            foreach (var item in old.Attachments.Where(item => item.DeviceName != hostName))
+            {
+                var next = replacement.Attachments.SingleOrDefault(attachment => attachment.DeviceName == item.DeviceName);
+                // Editing may only retain an unchanged binding or clear it; a
+                // new remote identity requires a fresh authenticated receipt.
+                if (next?.LocalMonitorId is not null && (next.LocalMonitorId != item.LocalMonitorId ||
+                    oldHost.Input != newHost.Input || item.Input != next.Input))
+                    throw new InvalidOperationException("接口变更后需重新核对对方显示器。 ");
+            }
+            if (replacement.Attachments.Any(item => item.DeviceName != hostName &&
+                !old.Attachments.Any(prior => prior.DeviceName == item.DeviceName) && item.LocalMonitorId is not null))
+                throw new InvalidOperationException("新设备的显示器身份需要重新核对。 ");
+            var peers = data.Select(item => item.Endpoint.Name).ToArray();
+            var topology = MultiScreenTopology.Create(hostName, peers,
+                configuration.Screens.Select(screen => screen.ScreenId == old.ScreenId ? replacement : screen));
+            var attached = topology.Screens.SelectMany(screen => screen.Attachments).Select(item => item.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var grants = peers.Where(attached.Contains).Select(name => new MultiScreenPeerGrant(name, PeerSettingsKey(name))).ToArray();
+            foreach (var grant in grants)
+                if (!string.Equals(GetPeer(grant.DeviceName).AuthenticatedGrantKey, grant.GrantKey, StringComparison.Ordinal) ||
+                    configuration.Peers.FirstOrDefault(prior => prior.DeviceName == grant.DeviceName) is { } prior && prior.GrantKey != grant.GrantKey)
+                    throw new InvalidOperationException("设备授权已变化，请重新连接后检查。");
+            if (!await vault.AreGrantKeysCurrentAsync(grants.Select(peer => (peer.DeviceName, peer.GrantKey)).ToArray(), ct).ConfigureAwait(false))
+                throw new InvalidOperationException("配对已变化，请重新连接后检查。");
+            var updated = new MultiScreenConfiguration(configuration.HostName, grants, topology.Screens.ToArray()).ValidateAndCopy();
+            if (settingsStore is not null) await settingsStore.ReplaceScreenConfigurationIfUnchangedAsync(persisted!, updated, ct);
+            else memoryScreens = updated;
+            if (!await vault.AreGrantKeysCurrentAsync(updated.Peers.Select(peer => (peer.DeviceName, peer.GrantKey)).ToArray(), ct))
+                throw new InvalidOperationException("配对已变化，测试配置已保留但不可见，请重新连接后检查。");
+        }
+        finally { gate.Release(); }
+    }
+#endif
+
+    private async Task SetScreenTopologyCoreAsync(IReadOnlyList<MultiScreenDefinition> screens, bool onlyIfAbsent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(screens);
         if (screens.Count is 0 or > 16 || screens.Any(screen => screen is null || screen.Attachments is null || screen.Attachments.Count is 0 or > 5))
@@ -555,14 +1065,26 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            if (onlyIfAbsent && (settingsStore?.GetScreenConfiguration() ?? memoryScreens) is not null)
+                throw new InvalidOperationException("已存在屏幕配置，未覆盖原设置。");
             var peerNames = data.Select(item => item.Endpoint.Name).ToArray();
             if (peerNames.Length == 0) throw new InvalidOperationException("请先启动共享并添加设备。");
             var topology = MultiScreenTopology.Create(hostName, peerNames, requested);
             var attached = topology.Screens.SelectMany(screen => screen.Attachments).Select(item => item.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var grants = peerNames.Where(attached.Contains).Select(name => new MultiScreenPeerGrant(name, PeerSettingsKey(name))).ToArray();
+            foreach (var grant in grants)
+                if (!string.Equals(GetPeer(grant.DeviceName).AuthenticatedGrantKey, grant.GrantKey, StringComparison.Ordinal))
+                    throw new InvalidOperationException("设备的当前配对已变化，请重新启动共享后配置显示器。");
             var configuration = new MultiScreenConfiguration(hostName, grants, topology.Screens.ToArray()).ValidateAndCopy();
-            if (settingsStore is not null) await settingsStore.SetScreenConfigurationAsync(configuration, ct);
+            if (settingsStore is not null)
+            {
+                if (onlyIfAbsent) await settingsStore.CreateScreenConfigurationIfAbsentAsync(configuration, ct);
+                else await settingsStore.SetScreenConfigurationAsync(configuration, ct);
+            }
             else memoryScreens = configuration;
+            if (onlyIfAbsent && !await vault.AreGrantKeysCurrentAsync(
+                configuration.Peers.Select(peer => (peer.DeviceName, peer.GrantKey)).ToArray(), ct))
+                throw new InvalidOperationException("配对已变化，测试屏幕配置已保留但未启用，请重新连接后检查。");
         }
         finally { gate.Release(); }
     }
@@ -612,6 +1134,12 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    public Task<string?> GetPeerAppVersionAsync(string peer, CancellationToken ct)
+    {
+        try { return Task.FromResult(GetPeer(peer).RemoteAppVersion); }
+        catch (Exception) { return Task.FromResult<string?>(null); }
+    }
+
     public async Task<MultiPeerClipboardState> GetClipboardStateAsync(string peer, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -645,12 +1173,74 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
             ?? throw new ArgumentException("The selected device is not connected to this runtime.", nameof(peer));
     }
 
+    public async Task<IReadOnlyDictionary<string, string>> UpdateDisplayNamesAsync(string localName, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (endpoint, server) in data)
+            {
+                server.SetLocalDisplayName(localName);
+                if (server.RemoteDisplayName is { } remote) result[endpoint.Name] = remote;
+            }
+            return result;
+        }
+        finally { gate.Release(); }
+    }
+
     private string PeerSettingsKey(string peer)
     {
         var token = vault.ReadTokenForEndpoint(peer);
         try { return Convert.ToHexString(SHA256.HashData(token)); }
         finally { CryptographicOperations.ZeroMemory(token); }
     }
+
+    private bool ScreenGrantsCurrent(MultiScreenConfiguration configuration)
+    {
+        if (!string.Equals(configuration.HostName, hostName, StringComparison.Ordinal)) return false;
+        return configuration.Peers.All(ScreenGrantCurrent);
+    }
+
+    private bool ScreenGrantCurrent(MultiScreenPeerGrant peer)
+    {
+        try
+        {
+            if (!string.Equals(peer.GrantKey, PeerSettingsKey(peer.DeviceName), StringComparison.Ordinal)) return false;
+            var endpoint = data.FirstOrDefault(item => string.Equals(item.Endpoint.Name, peer.DeviceName, StringComparison.OrdinalIgnoreCase)).Server;
+            return endpoint is null || string.Equals(peer.GrantKey, endpoint.AuthenticatedGrantKey, StringComparison.Ordinal);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // An unavailable or uncertain vault must never be interpreted as a
+            // revoked device: preserve the saved configuration in that case.
+            _ = vault.GetTrustedDevices();
+            return false;
+        }
+    }
+
+#if DISPLAY_LINK_CANDIDATE
+    // Keep the still-authorized devices and unrelated screens, but never carry
+    // a revoked grant's attachment to a new pairing with the same name.
+    private MultiScreenConfiguration? WithoutStaleScreenGrants(MultiScreenConfiguration configuration)
+    {
+        var grants = configuration.Peers.Where(ScreenGrantCurrent).ToArray();
+        var names = grants.Select(peer => peer.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var screens = new List<MultiScreenDefinition>();
+        foreach (var screen in configuration.Screens)
+        {
+            var retained = screen.Attachments.Where(item => item.DeviceName == hostName || names.Contains(item.DeviceName)).ToArray();
+            if (retained.Length == 0) continue;
+            screens.Add(retained.Length == screen.Attachments.Count ? screen : screen with
+            {
+                Attachments = Array.AsReadOnly(retained),
+                AutoSwitchEnabled = false
+            });
+        }
+        return screens.Count == 0 ? null : new MultiScreenConfiguration(configuration.HostName, grants, screens).ValidateAndCopy();
+    }
+#endif
 
     private MultiPeerFileSettings GetPeerSettings(string peer)
     {
@@ -683,6 +1273,34 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
 
     private async Task StopInsideAsync()
     {
+#if DISPLAY_LINK_CANDIDATE && NIAN_EDGE_RESEARCH && NIAN_EDGE_SYNTHETIC_FIXTURE
+        FenceSyntheticEdgeUnderGate();
+#endif
+#if DISPLAY_LINK_CANDIDATE
+        // Close admission before inspecting unresolved work; an already
+        // admitted operation stays owned until its own terminal result.
+        activeAnchorAdmission?.Close();
+        activeAnchor?.BeginClose();
+        if (activeAnchor is { HasUnresolvedOperation: true } || activeHostAnchorDisplay is IDisplayOperationLifetime { HasUnresolvedOperation: true })
+        {
+            // No teardown has begun yet. Remember only this precise host-anchor
+            // refusal, never an earlier unrelated cleanup or network failure.
+            if (activeHostAnchorDisplay is not null && activeLifetime is not null &&
+                (NetworkLossStatus == HostNetworkLossStatus.None || ReferenceEquals(anchorOnlyStopBlockedLifetime, activeLifetime)))
+                anchorOnlyStopBlockedLifetime = activeLifetime;
+            throw new InvalidOperationException("显示器操作尚未确认，请等待完成后再退出。");
+        }
+        // Any failure from here belongs to general teardown, not the earlier
+        // anchor-only refusal. StopAsync captured the retry eligibility and
+        // restores it only if the entire teardown succeeds.
+        anchorOnlyStopBlockedLifetime = null;
+#endif
+        // Fence old local screen confirmations before any potentially slow
+        // cleanup; this does not declare a running native driver stopped.
+        activeDisplayGraph?.BeginClose();
+        // Make every setup invitation unusable before awaiting cleanup of any
+        // single peer. Other channels remain alive until the normal safe stop.
+        foreach (var item in data) item.Server.BeginDisplayOfferClose();
         // Never dismantle the return channel while preview ownership is unresolved.
         if (previewManager is not null) { await previewManager.DisposeAsync(); previewManager = null; }
         if (keyboard is IMultiPeerKeyboardFocusEvents focusEvents) focusEvents.FocusChanged -= OnKeyboardFocus;
@@ -736,6 +1354,14 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
             catch (Exception error) { errors.Add(error); }
         }
         if (errors.Count != 0) throw new AggregateException("Multi-device runtime did not stop cleanly.", errors);
+        activeDisplayGraph = null;
+#if DISPLAY_LINK_CANDIDATE
+        activeAnchor = null;
+        activeAnchorAdmission = null;
+        activeHostAnchorDisplay = null;
+        activeAnchorError = null;
+        anchorOnlyStopBlockedLifetime = null;
+#endif
     }
 
     private async void OnKeyboardFocus(object? sender, FocusChangedEvent change)
@@ -745,6 +1371,10 @@ public sealed class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposable
         try { await coordinator.OnFocusChangedAsync(change, lifetime.Token); }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
+#if DISPLAY_LINK_CANDIDATE
+        catch (System.Net.Sockets.SocketException)
+        { Volatile.Write(ref lastError, "键鼠状态暂不可用，显示器切换未确认。"); }
+#endif
         catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
         { Volatile.Write(ref lastError, "Focus update could not be confirmed."); }
     }

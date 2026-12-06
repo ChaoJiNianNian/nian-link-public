@@ -6,6 +6,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <DefineConstants>$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeCapabilityResearch)' == 'true'">
+    <DefineConstants>$(DefineConstants);NIAN_EDGE_RESEARCH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <ProjectReference Include="../../src/DesktopToolbox.Core/DesktopToolbox.Core.csproj" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerConnectionLifecycle.cs" Link="PeerConnectionLifecycle.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerLocalRevocationResearch.cs" Link="PeerLocalRevocationResearch.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DesktopToolbox.DeskLink/DesktopToolbox.DeskLink.csproj" />
     <Compile Include="../../src/DesktopToolbox.Windows/DeskSwitch/Collaboration/ClipboardTextPolicy.cs" Link="ClipboardTextPolicy.cs" />

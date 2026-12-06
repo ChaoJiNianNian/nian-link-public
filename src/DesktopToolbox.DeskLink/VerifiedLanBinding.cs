@@ -64,6 +64,42 @@ public sealed class VerifiedLanBinding
         }
     }
 
+    // Display linkage has a stricter admission rule than legacy LAN use: an
+    // approved adapter cannot be replaced by a same-named adapter, and the
+    // selected address must remain unique. Synthetic snapshots never grant
+    // permission to open a real listener.
+    internal bool IsStillAvailableForDisplay()
+    {
+        if (!liveProbe || Volatile.Read(ref revoked) != 0) return false;
+        return EvaluateDisplaySnapshot(ReadInterfaces);
+    }
+
+    // No network permission is conferred by this internal observation helper;
+    // the live-probe requirement remains at the public operation boundary.
+    internal bool EvaluateDisplaySnapshot(Func<LanInterfaceSnapshot[]> snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (Volatile.Read(ref revoked) != 0) return false;
+        bool valid;
+        try { valid = MatchesDisplaySnapshot(snapshot()); }
+        catch (Exception error) when (error is NetworkInformationException or SocketException or UnauthorizedAccessException or IOException)
+        { valid = false; }
+        if (!valid) Volatile.Write(ref revoked, 1);
+        // A concurrent probe may have latched revocation after this probe took
+        // its snapshot. A stale successful observation must not undo that.
+        return valid && Volatile.Read(ref revoked) == 0;
+    }
+
+    internal bool MatchesDisplaySnapshot(IEnumerable<LanInterfaceSnapshot> interfaces)
+    {
+        ArgumentNullException.ThrowIfNull(interfaces);
+        if (!addressUniqueAtApproval || string.IsNullOrWhiteSpace(interfaceId)) return false;
+        var current = interfaces.ToArray();
+        return current.Sum(adapter => adapter.Addresses.Count(item => item.Equals(address))) == 1 &&
+            current.Any(adapter => string.Equals(adapter.Name, interfaceName, StringComparison.Ordinal) &&
+                string.Equals(adapter.Id, interfaceId, StringComparison.Ordinal) && IsEligible(address, [adapter], interfaceName));
+    }
+
     internal static VerifiedLanBinding FromSnapshots(IPAddress address, bool userApproved, IEnumerable<LanInterfaceSnapshot> interfaces, bool liveProbe = false)
     {
         ArgumentNullException.ThrowIfNull(address);

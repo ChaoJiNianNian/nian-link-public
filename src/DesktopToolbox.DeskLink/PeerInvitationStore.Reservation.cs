@@ -68,6 +68,9 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this); lease.EnsureCurrent(ct);
             PairingHistoricalRecoveryRules.ValidateBinding(binding);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(binding.Identity, binding.StageId, ct).ConfigureAwait(false);
+#endif
             if (lease.IsHost || lease.Identity != binding.Identity || binding.Host != lease.RemoteAddress.ToString())
                 throw new InvalidOperationException("The reservation does not match this confirmed connection.");
             var existing = await ReadReservationAsync(ct).ConfigureAwait(false);

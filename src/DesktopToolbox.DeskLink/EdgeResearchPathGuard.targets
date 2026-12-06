@@ -1,0 +1,44 @@
+<Project>
+  <UsingTask TaskName="NianEdgeResearchPathGuard" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ProjectDirectory ParameterType="System.String" Required="true" />
+      <Paths ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var root = Path.GetFullPath(Path.Combine(ProjectDirectory, "..", "..", "tests", ".work"));
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var item in Paths)
+        {
+            var value = item.ItemSpec;
+            var current = Path.GetFullPath(Path.IsPathRooted(value) ? value : Path.Combine(ProjectDirectory, value));
+            if (!string.Equals(current.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root, comparison) &&
+                !current.StartsWith(prefix, comparison))
+            {
+                Log.LogError("Edge capability research paths must remain inside tests/.work: " + current);
+                continue;
+            }
+            while (!string.IsNullOrEmpty(current))
+            {
+                try
+                {
+                    if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        Log.LogError("Edge capability research paths must not contain a reparse point: " + current);
+                        break;
+                    }
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                var parent = Path.GetDirectoryName(current);
+                if (string.Equals(parent, current, StringComparison.OrdinalIgnoreCase)) break;
+                current = parent;
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

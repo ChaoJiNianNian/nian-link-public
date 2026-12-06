@@ -10,9 +10,20 @@ public sealed class PairingFinalInterruptionTests
     [InlineData("disconnect")]
     [InlineData("cancel")]
     [InlineData("revoke")]
+    [InlineData("revoke_cleanup")]
+    [InlineData("revoke_partial")]
+    [InlineData("revoke_tamper")]
+    [InlineData("revoke_pending_tamper")]
+    [InlineData("revoke_foreign_review")]
+    [InlineData("revoke_cancel")]
+    [InlineData("revoke_marker_locked")]
+    [InlineData("revoke_pending_locked")]
+    [InlineData("revoke_vault_rollback")]
     [InlineData("finished")]
     [InlineData("retired_ack_lost")]
     [InlineData("retired_ack_lost_replaced")]
+    [InlineData("revoke_committed")]
+    [InlineData("revoked_after_finished")]
     public async Task LostOrUnauthorizedFinalPreservesBothSidesEvidenceAndOldAuthorization(string scenario)
     {
         using var folder = new TestFolder();
@@ -46,13 +57,31 @@ public sealed class PairingFinalInterruptionTests
         await hostDelivery.FreezeHostInvitationForLoopbackTestAsync(24821, 24800, 24822, timeout.Token);
         await Task.WhenAll(hostDelivery.SendPrepareAndAwaitReadyAsync(timeout.Token), peerDelivery.ReceivePrepareAndStageAsync(store, timeout.Token));
         await hostDelivery.CommitVerifiedReadyAsync(timeout.Token);
+        if (scenario == "revoke_committed")
+        {
+            var tokenBytes = vault.ReadTokenForEndpoint("peer");
+            var token = Convert.ToBase64String(tokenBytes);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(tokenBytes);
+            Assert.True(await vault.RevokeAsync("peer", timeout.Token));
+            var revoked = await vault.GetPairingRecoveryStatusAsync(timeout.Token);
+            Assert.Equal(PairingRecoveryPhase.RevokedCleanup, revoked.Phase);
+            Assert.True(await vault.CleanupRevokedPairingAsync(revoked, timeout.Token));
+            Assert.False(vault.IsAuthorized("peer", token));
+            Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+            await Assert.ThrowsAnyAsync<Exception>(() => hostDelivery.SendCommittedAsync(timeout.Token));
+            return;
+        }
         await Task.WhenAll(hostDelivery.SendCommittedAsync(timeout.Token), peerDelivery.ReceiveCommittedAsync(store, timeout.Token));
         await Task.WhenAll(hostDelivery.ReceiveAppliedAsync(timeout.Token), peerDelivery.PromoteAndSendAppliedAsync(store, timeout.Token));
+        var peerTokenBytes = vault.ReadTokenForEndpoint("peer");
+        var peerToken = Convert.ToBase64String(peerTokenBytes);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(peerTokenBytes);
+        var vaultBeforeRevoke = await File.ReadAllBytesAsync(Path.Combine(vaultPath, "multi-device-trust.bin"), timeout.Token);
         await Assert.ThrowsAsync<InvalidOperationException>(() => hostDelivery.CleanupFinishedDeliveryAsync(timeout.Token));
         Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
         Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
 
-        if (scenario is "retired_ack_lost" or "retired_ack_lost_replaced")
+        if (scenario is "retired_ack_lost" or "retired_ack_lost_replaced" or "revoked_after_finished")
         {
             // The peer has durably retired its receipt, but fails before writing ACK.
             store.RetirementCheckpointForTesting = point => { if (point == "source-deleted") throw new IOException("simulated lost retirement acknowledgement"); };
@@ -63,6 +92,17 @@ public sealed class PairingFinalInterruptionTests
             Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
             Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
             Assert.True(File.Exists(Path.Combine(peerPath, "peer-retired.bin")));
+            if (scenario == "revoked_after_finished")
+            {
+                Assert.True(await vault.RevokeAsync("peer", timeout.Token));
+                var revoked = await vault.GetPairingRecoveryStatusAsync(timeout.Token);
+                Assert.Equal(PairingRecoveryPhase.RevokedCleanup, revoked.Phase);
+                Assert.True(await vault.CleanupRevokedPairingAsync(revoked, timeout.Token));
+                Assert.False(vault.IsAuthorized("peer", peerToken));
+                Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+                Assert.True(File.Exists(Path.Combine(peerPath, "peer-retired.bin")));
+                return;
+            }
             await store.DisposeAsync(); await vault.DisposeAsync();
             await using var reopenedStore = await PeerInvitationStore.OpenAsync(peerPath, protector, timeout.Token);
             await using var reopenedVault = await MultiDeviceCredentialVault.OpenAsync(vaultPath, protector, timeout.Token);
@@ -134,15 +174,145 @@ public sealed class PairingFinalInterruptionTests
             await Assert.ThrowsAnyAsync<Exception>(() => hostDelivery.SendFinalAndAwaitAckAsync(timeout.Token));
         }
         var state = await vault.GetPairingRecoveryStatusAsync(timeout.Token);
-        Assert.Equal(scenario == "revoke" ? PairingRecoveryPhase.EvidenceProblem : PairingRecoveryPhase.CommittedAwaitingPeer, state.Phase);
+        Assert.Equal(scenario.StartsWith("revoke", StringComparison.Ordinal) ? PairingRecoveryPhase.RevokedCleanup : PairingRecoveryPhase.CommittedAwaitingPeer, state.Phase);
         Assert.False(await vault.CleanupAppliedPairingAsync(state, timeout.Token));
         Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
         Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
         Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+        if (!scenario.StartsWith("revoke", StringComparison.Ordinal))
+            Assert.False(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+        else
+            Assert.False(vault.IsAuthorized("peer", peerToken));
+        if (scenario == "revoke_cleanup")
+        {
+            Assert.True(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            Assert.False(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            Assert.False(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.False(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+            Assert.Equal(PairingRecoveryPhase.None, (await vault.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+            Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+            Assert.False(vault.IsAuthorized("peer", peerToken));
+            Assert.DoesNotContain(vault.GetTrustedDevices(), device => device.Name == "peer");
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await vault.StagePendingGrantAsync(identity, offer, DateTimeOffset.UtcNow, timeout.Token));
+            await vault.DisposeAsync();
+            await using var reopenedVault = await MultiDeviceCredentialVault.OpenAsync(vaultPath, protector, timeout.Token);
+            Assert.False(reopenedVault.IsAuthorized("peer", peerToken));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await reopenedVault.StagePendingGrantAsync(identity, offer, DateTimeOffset.UtcNow, timeout.Token));
+            await VerifyNewPairingAsync(folder.Path, reopenedVault, protector, hostCert, peerCert, oldToken, peerToken, timeout.Token);
+        }
+        else if (scenario == "revoke_partial")
+        {
+            // Simulate interruption after the first cleanup deletion, before reopening.
+            File.Delete(Path.Combine(vaultPath, "pending-prepare.bin"));
+            await vault.DisposeAsync();
+            await using var recovered = await MultiDeviceCredentialVault.OpenAsync(vaultPath, protector, timeout.Token);
+            var retry = await recovered.GetPairingRecoveryStatusAsync(timeout.Token);
+            Assert.Equal(PairingRecoveryPhase.RevokedCleanup, retry.Phase);
+            Assert.True(await recovered.CleanupRevokedPairingAsync(retry, timeout.Token));
+            Assert.Equal(PairingRecoveryPhase.None, (await recovered.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+            Assert.True(recovered.IsAuthorized("oldpeer", oldToken));
+            Assert.False(recovered.IsAuthorized("peer", peerToken));
+            Assert.DoesNotContain(recovered.GetTrustedDevices(), device => device.Name == "peer");
+        }
+        else if (scenario == "revoke_tamper")
+        {
+            await File.WriteAllTextAsync(Path.Combine(vaultPath, "pending-prepare.bin"), "damaged marker", timeout.Token);
+            Assert.False(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            Assert.Equal(PairingRecoveryPhase.EvidenceProblem, (await vault.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+        }
+        else if (scenario == "revoke_pending_tamper")
+        {
+            await File.WriteAllTextAsync(Path.Combine(vaultPath, "pending-grant.bin"), "damaged pending", timeout.Token);
+            Assert.False(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            Assert.Equal(PairingRecoveryPhase.EvidenceProblem, (await vault.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+        }
+        else if (scenario == "revoke_foreign_review")
+        {
+            var otherPath = Path.Combine(folder.Path, "other-vault");
+            Directory.CreateDirectory(otherPath);
+            foreach (var name in new[] { "multi-device-trust.bin", "pending-grant.bin", "pending-prepare.bin" })
+                File.Copy(Path.Combine(vaultPath, name), Path.Combine(otherPath, name));
+            await using var other = await MultiDeviceCredentialVault.OpenAsync(otherPath, protector, timeout.Token);
+            var foreign = await other.GetPairingRecoveryStatusAsync(timeout.Token);
+            Assert.Equal(PairingRecoveryPhase.RevokedCleanup, foreign.Phase);
+            Assert.False(await vault.CleanupRevokedPairingAsync(foreign, timeout.Token));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+        }
+        else if (scenario == "revoke_cancel")
+        {
+            using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => vault.CleanupRevokedPairingAsync(state, cancelled.Token));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+            Assert.True(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+        }
+        else if (scenario is "revoke_marker_locked" or "revoke_pending_locked")
+        {
+            var locked = Path.Combine(vaultPath, scenario == "revoke_marker_locked" ? "pending-prepare.bin" : "pending-grant.bin");
+            using (var blocker = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+                await Assert.ThrowsAnyAsync<IOException>(() => vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            await vault.DisposeAsync();
+            await using var reopenedVault = await MultiDeviceCredentialVault.OpenAsync(vaultPath, protector, timeout.Token);
+            var retry = await reopenedVault.GetPairingRecoveryStatusAsync(timeout.Token);
+            Assert.Equal(PairingRecoveryPhase.RevokedCleanup, retry.Phase);
+            Assert.True(await reopenedVault.CleanupRevokedPairingAsync(retry, timeout.Token));
+            Assert.False(reopenedVault.IsAuthorized("peer", peerToken));
+            Assert.True(reopenedVault.IsAuthorized("oldpeer", oldToken));
+        }
+        else if (scenario == "revoke_vault_rollback")
+        {
+            await File.WriteAllBytesAsync(Path.Combine(vaultPath, "multi-device-trust.bin"), vaultBeforeRevoke, timeout.Token);
+            Assert.False(await vault.CleanupRevokedPairingAsync(state, timeout.Token));
+            Assert.Equal(PairingRecoveryPhase.EvidenceProblem, (await vault.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-prepare.bin")));
+            Assert.True(File.Exists(Path.Combine(vaultPath, "pending-grant.bin")));
+        }
         await store.DisposeAsync();
         await using var reopened = await PeerInvitationStore.OpenAsync(peerPath, protector, timeout.Token);
         Assert.Throws<PairingRecoveryRequiredException>(() => reopened.Get());
         Assert.NotEqual(PairingRecoveryPhase.None, (await reopened.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+    }
+
+    private static async Task VerifyNewPairingAsync(string folder, MultiDeviceCredentialVault vault,
+        IMultiDeviceSecretProtector protector, System.Security.Cryptography.X509Certificates.X509Certificate2 hostCertificate,
+        System.Security.Cryptography.X509Certificates.X509Certificate2 peerCertificate, string oldToken, string revokedToken, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var offer = new PeerIdentityOffer { Name = "peer", Platform = "windows", KeyboardFingerprint = DeskLinkFingerprint.OfCertificate(peerCertificate),
+            Nonce = Guid.NewGuid().ToString("N"), ExpiresAtUtc = now.AddMinutes(2) };
+        var identity = new PairingSessionIdentity(Guid.NewGuid(), Guid.ParseExact(offer.Nonce, "N"), Guid.NewGuid(),
+            "host", offer.Name, DeskLinkFingerprint.OfCertificate(hostCertificate), offer.KeyboardFingerprint, now.AddMinutes(1));
+        using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(1);
+        using var peerSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var connecting = peerSocket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+        using var hostSocket = await listener.AcceptSocketAsync(ct); await connecting;
+        var hostTask = PairingAuthenticatedChannel.StartHostAsync(hostSocket, hostCertificate, identity, offer, ct);
+        var peerTask = PairingAuthenticatedChannel.StartPeerAsync(peerSocket, peerCertificate, identity, offer, ct);
+        await Task.WhenAll(hostTask, peerTask);
+        await using var host = await hostTask; await using var peer = await peerTask;
+        await Task.WhenAll(host.ConfirmLocalAsync(ct), peer.ReceiveRemoteConfirmationAsync(ct));
+        await Task.WhenAll(peer.ConfirmLocalAsync(ct), host.ReceiveRemoteConfirmationAsync(ct));
+        using var hostDelivery = host.BeginDelivery(); using var peerDelivery = peer.BeginDelivery();
+        await using var freshPeer = await PeerInvitationStore.OpenAsync(Path.Combine(folder, "fresh-peer"), protector, ct);
+        await hostDelivery.StageHostGrantAsync(vault, ct);
+        await hostDelivery.FreezeHostInvitationForLoopbackTestAsync(24821, 24800, 24822, ct);
+        await Task.WhenAll(hostDelivery.SendPrepareAndAwaitReadyAsync(ct), peerDelivery.ReceivePrepareAndStageAsync(freshPeer, ct));
+        await hostDelivery.CommitVerifiedReadyAsync(ct);
+        await Task.WhenAll(hostDelivery.SendCommittedAsync(ct), peerDelivery.ReceiveCommittedAsync(freshPeer, ct));
+        await Task.WhenAll(hostDelivery.ReceiveAppliedAsync(ct), peerDelivery.PromoteAndSendAppliedAsync(freshPeer, ct));
+        await Task.WhenAll(hostDelivery.SendFinalAndAwaitAckAsync(ct), peerDelivery.ReceiveFinalAndFinalizeAsync(freshPeer, ct));
+        await hostDelivery.CleanupFinishedDeliveryAsync(ct);
+        Assert.Equal(PairingRecoveryPhase.None, (await vault.GetPairingRecoveryStatusAsync(ct)).Phase);
+        Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+        Assert.False(vault.IsAuthorized("peer", revokedToken));
+        Assert.NotNull(freshPeer.Get());
     }
 
     private sealed class TestProtector : IMultiDeviceSecretProtector

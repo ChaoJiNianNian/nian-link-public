@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import plistlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,9 +31,14 @@ class MacExportTest(unittest.TestCase):
         plist = plistlib.dumps({'CFBundleIdentifier': identity, 'CFBundleShortVersionString': version})
         data = b'synthetic app'
         files = {module.APP_PLIST: plist, 'NianDeskLink.app/Contents/MacOS/NianDeskLink': data}
+        if identity == 'com.niannian.nianlink.fileless-test':
+            files['NianDeskLink.app/Contents/MacOS/libNianWifiEvidence.dylib'] = b'synthetic signed bridge'
         manifest = {'version': version, 'target': 'osx-arm64', 'signed': False, 'notarized': False,
                     'sources': [{'path': 'src/Nian.Input.Mac/example.cs', 'sha256': hashlib.sha256(self.source.read_bytes()).hexdigest()}],
                     'files': [{'path': name, 'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()} for name, content in files.items()]}
+        if identity == 'com.niannian.nianlink.fileless-test':
+            manifest.update(channel='fileless-internal-test', bundleIdentifier=identity,
+                            discoveryBridgeSha256=hashlib.sha256(files['NianDeskLink.app/Contents/MacOS/libNianWifiEvidence.dylib']).hexdigest())
         with zipfile.ZipFile(archive, 'w') as z:
             for name, content in files.items():
                 z.writestr(name, b'tampered' if tamper and name.endswith('/NianDeskLink') else content)
@@ -60,6 +66,26 @@ class MacExportTest(unittest.TestCase):
         archive, digest = self.make_app()
         with self.assertRaisesRegex(ValueError, 'identity'):
             module.verify_app(archive, '0.1.5', digest, self.root, multi_device=True)
+
+    def test_display_link_identity_is_rejected_by_other_modes(self):
+        archive, digest = self.make_app(identity='com.niannian.nianlink.display-link-test')
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            module.verify_app(archive, '0.1.5', digest, self.root, multi_device=True)
+        module.verify_app(archive, '0.1.5', digest, self.root, multi_device=True, display_link=True)
+
+    def test_fileless_identity_requires_explicit_fileless_mode(self):
+        archive, digest = self.make_app(identity='com.niannian.nianlink.fileless-test')
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            module.verify_app(archive, '0.1.5', digest, self.root, multi_device=True)
+        module.verify_app(archive, '0.1.5', digest, self.root, fileless=True)
+
+    def test_fileless_mode_rejects_legacy_multidevice_and_credentials(self):
+        archive, digest = self.make_app(identity='com.niannian.nianlink.multidevice-test')
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            module.verify_app(archive, '0.1.5', digest, self.root, fileless=True)
+        archive, digest = self.make_app(identity='com.niannian.nianlink.fileless-test', extra='NianDeskLink.app/Contents/Resources/private.pem')
+        with self.assertRaisesRegex(ValueError, 'profile material'):
+            module.verify_app(archive, '0.1.5', digest, self.root, fileless=True)
 
     def test_flat_app_keeps_contents_and_file_permissions(self):
         archive, _ = self.make_app(identity='com.niannian.nianlink.multidevice-test')
@@ -93,8 +119,9 @@ class MacExportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'source differs'):
             module.verify_app(archive, '0.1.5', digest, self.root)
 
-    def make_bundle(self, *, bad_dmg=False, extra=None, app_version='0.1.5', multi_device=False, flat=False, tamper_app=False):
-        app, _ = self.make_app(version=app_version, identity='com.niannian.nianlink.multidevice-test' if multi_device else 'com.niannian.nianlink')
+    def make_bundle(self, *, bad_dmg=False, extra=None, app_version='0.1.5', multi_device=False, flat=False, tamper_app=False, display_link=False, fileless=False, launcher=False):
+        identity = 'com.niannian.nianlink.fileless-test' if fileless else 'com.niannian.nianlink.display-link-test' if display_link else 'com.niannian.nianlink.multidevice-test' if multi_device else 'com.niannian.nianlink'
+        app, _ = self.make_app(version=app_version, identity=identity)
         official = self.root / 'vendor/deskflow'
         (official / 'metadata').mkdir(parents=True)
         (official / 'original').mkdir()
@@ -108,6 +135,11 @@ class MacExportTest(unittest.TestCase):
         directory = self.root / 'bundle'; directory.mkdir()
         archive = directory / module.OUTFILE
         image = b'synthetic deskflow image'
+        if launcher:
+            scripts = self.root / 'scripts'
+            scripts.mkdir()
+            for name in ('build-mac-blue-delivery.py', 'stage-mac-test.py', 'mac-blue-test-bootstrap.py'):
+                shutil.copyfile(ROOT / 'scripts' / name, scripts / name)
         with zipfile.ZipFile(archive, 'w') as z:
             if flat:
                 if tamper_app:
@@ -119,22 +151,82 @@ class MacExportTest(unittest.TestCase):
                     module.write_flat_app(z, app)
             else:
                 z.writestr('NianDeskLink-0.1.5-osx-arm64.zip', app.read_bytes())
+            if launcher:
+                for name, data in module.fileless_launcher_entries('NianDeskLink-0.1.5-osx-arm64.zip', module.sha(app), self.root).items():
+                    module.write_launcher_entry(z, name, data)
             z.writestr(module.DMG_NAME, b'changed image' if bad_dmg else image)
             for name, data in licenses.items(): z.writestr('Deskflow-' + name + '.txt', data)
-            z.writestr('安装说明.txt', (module.README_MULTI if flat else module.README_MULTI_NESTED if multi_device else module.README).encode('utf-8'))
+            z.writestr('安装说明.txt', (module.README_FILELESS if fileless else module.README_DISPLAY if display_link else module.README_MULTI if flat else module.README_MULTI_NESTED if multi_device else module.README).encode('utf-8'))
             z.writestr('第三方说明.txt', module.NOTICE.encode('utf-8'))
             if extra: z.writestr(extra, b'unexpected')
         manifest = {'file': module.OUTFILE, 'version': '0.1.5', 'bytes': archive.stat().st_size,
                     'sha256': module.sha(archive), 'channel': 'internal-test', 'includesDeskflow': True, 'notarized': False}
-        if multi_device: manifest['mode'] = 'multi-device-test'
+        if multi_device: manifest['mode'] = 'display-link-test' if display_link else 'multi-device-test'
+        if fileless: manifest.update(mode='fileless-test', appLayout='nested-v1')
         if flat: manifest['appLayout'] = 'flat-v1'
+        if display_link: manifest['integrationComplete'] = False
         (directory / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         return directory, module.sha(metadata), hashlib.sha256(image).hexdigest()
+
+    def test_fileless_bundle_requires_its_mode_and_validates_real_dmg_and_profile(self):
+        directory, metadata_sha, image_sha = self.make_bundle(fileless=True)
+        with patch.object(module, 'OFFICIAL_MANIFEST_SHA', metadata_sha), patch.object(module, 'DMG_SHA', image_sha):
+            # A raw app needs a private profile argument and cannot be opened directly.
+            # An export without the independent installer must fail closed.
+            with self.assertRaisesRegex(ValueError, 'launcher'):
+                module.verify_bundle(directory, '0.1.5', self.root, fileless=True)
+            with self.assertRaisesRegex(ValueError, 'mode'):
+                module.verify_bundle(directory, '0.1.5', self.root, multi_device=True)
+
+    def test_fileless_instructions_direct_to_isolated_launcher(self):
+        self.assertIn('安装并启动.command', module.README_FILELESS)
+        self.assertNotIn('解压 NianDeskLink 客户端 ZIP 到独立目录', module.README_FILELESS)
+
+    def test_fileless_instructions_describe_host_shared_display_without_claiming_validation(self):
+        self.assertIn('Windows 主控', module.README_FILELESS)
+        self.assertIn('确认', module.README_FILELESS)
+        self.assertIn('自动切屏', module.README_FILELESS)
+        self.assertIn('尚未完成实机验收', module.README_FILELESS)
+        self.assertNotIn('自动切屏尚未完成，请勿认为安装此包后已经可用', module.README_FILELESS)
+
+    def test_fileless_export_includes_verified_isolated_launcher(self):
+        directory, metadata_sha, image_sha = self.make_bundle(fileless=True, launcher=True)
+        with patch.object(module, 'OFFICIAL_MANIFEST_SHA', metadata_sha), patch.object(module, 'DMG_SHA', image_sha):
+            self.assertEqual('fileless-test', module.verify_bundle(directory, '0.1.5', self.root, fileless=True)['mode'])
+        with zipfile.ZipFile(directory / module.OUTFILE) as z:
+            manifest = json.loads(z.read('package-manifest.json'))
+            self.assertEqual('NianDeskLink-0.1.5-osx-arm64.zip', manifest['archiveName'])
+            self.assertEqual(hashlib.sha256(z.read(manifest['archiveName'])).hexdigest(), manifest['archiveSha256'])
+
+    def test_fileless_export_rejects_changed_launcher_even_with_updated_outer_digest(self):
+        directory, metadata_sha, image_sha = self.make_bundle(fileless=True, launcher=True)
+        archive = directory / module.OUTFILE
+        with zipfile.ZipFile(archive) as z:
+            entries = [(info, z.read(info)) for info in z.infolist()]
+        with zipfile.ZipFile(archive, 'w') as z:
+            for info, data in entries:
+                z.writestr(info, b'tampered' if info.filename == 'stage-mac-test.py' else data)
+        manifest_path = directory / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        manifest.update(bytes=archive.stat().st_size, sha256=module.sha(archive))
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        with patch.object(module, 'OFFICIAL_MANIFEST_SHA', metadata_sha), patch.object(module, 'DMG_SHA', image_sha):
+            with self.assertRaisesRegex(ValueError, 'launcher'):
+                module.verify_bundle(directory, '0.1.5', self.root, fileless=True)
 
     def test_flat_multidevice_bundle_verifies_and_rejects_tampering(self):
         directory, metadata_sha, image_sha = self.make_bundle(multi_device=True, flat=True)
         with patch.object(module, 'OFFICIAL_MANIFEST_SHA', metadata_sha), patch.object(module, 'DMG_SHA', image_sha):
             self.assertEqual('flat-v1', module.verify_bundle(directory, '0.1.5', self.root, multi_device=True)['appLayout'])
+
+    def test_display_link_bundle_requires_explicit_mode_and_incomplete_warning(self):
+        directory, metadata_sha, image_sha = self.make_bundle(multi_device=True, flat=True, display_link=True)
+        with patch.object(module, 'OFFICIAL_MANIFEST_SHA', metadata_sha), patch.object(module, 'DMG_SHA', image_sha):
+            with self.assertRaisesRegex(ValueError, 'mode'):
+                module.verify_bundle(directory, '0.1.5', self.root, multi_device=True)
+            result = module.verify_bundle(directory, '0.1.5', self.root, multi_device=True, display_link=True)
+            self.assertEqual('display-link-test', result['mode'])
+            self.assertIn('尚未完成接线', module.README_DISPLAY)
 
     def test_flat_multidevice_bundle_rejects_changed_app_file(self):
         directory, metadata_sha, image_sha = self.make_bundle(multi_device=True, flat=True, tamper_app=True)

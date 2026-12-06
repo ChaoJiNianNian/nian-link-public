@@ -11,8 +11,121 @@ using NianLink.Windows;
 
 namespace MultiPeerTrust.Tests;
 
-public sealed class VaultTests
+public sealed partial class VaultTests
 {
+    [Fact]
+    public async Task CandidateDisplayQueueBindsGrantMappingAndKeepsUncertainReceiptLocked()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var tokenText = await vault.AddConfirmedAsync("mac", new string('2', 64));
+        var token = Convert.FromBase64String(tokenText);
+        try
+        {
+            var grant = Convert.ToHexString(SHA256.HashData(token));
+            var configuration = new MultiScreenConfiguration("desktop", [new("mac", grant)],
+                [new("shared", false, [new("desktop", "desktop-screen", 15), new("mac", "mac-screen", 16)]) { AutoSwitchEnabled = true }]);
+            var epoch = Guid.NewGuid();
+            var candidate = GrantBoundDisplayCandidate.Create(vault, configuration, "shared", "mac", epoch);
+            var request = new MultiPeerDisplayRequest(Guid.NewGuid(), epoch, "shared", 16, 15, 7, DateTimeOffset.UtcNow.AddSeconds(5));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.EnqueueAsync(Guid.NewGuid(), "desktop", "mac-screen", request));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.EnqueueAsync(candidate.SessionId, "desktop", "wrong-screen", request));
+            var pending = await candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, new byte[32]));
+            Assert.Equal(request, await candidate.DeliverAsync(candidate.SessionId, epoch, token));
+            await candidate.CompleteAsync(candidate.SessionId, request.Id, "acceptedUnverified", token);
+            Assert.Equal("acceptedUnverified", (await pending.Completion).Status);
+            await candidate.CompleteAsync(candidate.SessionId, request.Id, "acceptedUnverified", token); // ACK retry.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => candidate.CompleteAsync(candidate.SessionId, request.Id, "failed", token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request with { Id = Guid.NewGuid() }));
+            Assert.False(await candidate.TryRetireAsync(candidate.SessionId));
+        }
+        finally { CryptographicOperations.ZeroMemory(token); }
+    }
+
+    [Fact]
+    public async Task CandidateDisplayQueueRejectsRevokedAndRepairedGrantWithoutDelivering()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var original = Convert.FromBase64String(await vault.AddConfirmedAsync("mac", new string('2', 64)));
+        var replacement = Array.Empty<byte>();
+        try
+        {
+            var config = new MultiScreenConfiguration("desktop", [new("mac", Convert.ToHexString(SHA256.HashData(original)))],
+                [new("shared", false, [new("desktop", "desktop-screen", 15), new("mac", "mac-screen", 16)]) { AutoSwitchEnabled = true }]);
+            var epoch = Guid.NewGuid(); var candidate = GrantBoundDisplayCandidate.Create(vault, config, "shared", "mac", epoch);
+            var request = new MultiPeerDisplayRequest(Guid.NewGuid(), epoch, "shared", 16, 15, 7, DateTimeOffset.UtcNow.AddSeconds(5));
+            var pending = await candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request);
+            await vault.RevokeAsync("mac");
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, original));
+            replacement = Convert.FromBase64String(await vault.AddConfirmedAsync("mac", new string('2', 64)));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, original));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, replacement));
+            Assert.True(await candidate.TryRetireAsync(candidate.SessionId));
+            Assert.Equal("notAttempted", (await pending.Completion).Status);
+            Assert.True(await candidate.TryRetireAsync(candidate.SessionId));
+        }
+        finally { CryptographicOperations.ZeroMemory(original); CryptographicOperations.ZeroMemory(replacement); }
+    }
+
+    [Theory]
+    [InlineData("enqueue")]
+    [InlineData("deliver")]
+    [InlineData("complete")]
+    public async Task CandidateDisplayQueueRejectsRevokedTargetGrantAtEveryStage(string stage)
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var source = Convert.FromBase64String(await vault.AddConfirmedAsync("mac", new string('2', 64)));
+        var target = Convert.FromBase64String(await vault.AddConfirmedAsync("laptop", new string('3', 64)));
+        try
+        {
+            var config = new MultiScreenConfiguration("desktop", [new("mac", Convert.ToHexString(SHA256.HashData(source))), new("laptop", Convert.ToHexString(SHA256.HashData(target)))],
+                [new("shared", false, [new("desktop", "desktop-screen", 15), new("mac", "mac-screen", 16), new("laptop", "laptop-screen", 17)]) { AutoSwitchEnabled = true }]);
+            var epoch = Guid.NewGuid(); var candidate = GrantBoundDisplayCandidate.Create(vault, config, "shared", "mac", epoch);
+            var request = new MultiPeerDisplayRequest(Guid.NewGuid(), epoch, "shared", 16, 17, 7, DateTimeOffset.UtcNow.AddSeconds(5));
+            if (stage != "enqueue") await candidate.EnqueueAsync(candidate.SessionId, "laptop", "mac-screen", request);
+            if (stage == "complete") Assert.Equal(request, await candidate.DeliverAsync(candidate.SessionId, epoch, source));
+            await vault.RevokeAsync("laptop");
+            await vault.AddConfirmedAsync("laptop", new string('3', 64)); // Same identity, different grant.
+            if (stage == "enqueue")
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.EnqueueAsync(candidate.SessionId, "laptop", "mac-screen", request));
+            else if (stage == "deliver")
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, source));
+            else
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.CompleteAsync(candidate.SessionId, request.Id, "failed", source));
+            Assert.Equal(stage != "complete", await candidate.TryRetireAsync(candidate.SessionId));
+        }
+        finally { CryptographicOperations.ZeroMemory(source); CryptographicOperations.ZeroMemory(target); }
+    }
+
+    [Fact]
+    public async Task CandidateDisplayRetirementWaitsForDeliveredResultAndAllowsOnlyBoundAck()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var token = Convert.FromBase64String(await vault.AddConfirmedAsync("mac", new string('2', 64)));
+        try
+        {
+            var config = new MultiScreenConfiguration("desktop", [new("mac", Convert.ToHexString(SHA256.HashData(token)))],
+                [new("shared", false, [new("desktop", "desktop-screen", 15), new("mac", "mac-screen", 16)]) { AutoSwitchEnabled = true }]);
+            var epoch = Guid.NewGuid(); var candidate = GrantBoundDisplayCandidate.Create(vault, config, "shared", "mac", epoch);
+            var request = new MultiPeerDisplayRequest(Guid.NewGuid(), epoch, "shared", 16, 15, 7, DateTimeOffset.UtcNow.AddSeconds(5));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request with { Epoch = Guid.NewGuid() }));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request with { TargetInput = 16 }));
+            var pending = await candidate.EnqueueAsync(candidate.SessionId, "desktop", "mac-screen", request);
+            Assert.Equal(request, await candidate.DeliverAsync(candidate.SessionId, epoch, token));
+            Assert.False(await candidate.TryRetireAsync(candidate.SessionId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => candidate.DeliverAsync(candidate.SessionId, epoch, token));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => candidate.CompleteAsync(candidate.SessionId, request.Id, "failed", new byte[32]));
+            await candidate.CompleteAsync(candidate.SessionId, request.Id, "failed", token);
+            Assert.Equal("failed", (await pending.Completion).Status);
+            Assert.False(await candidate.TryRetireAsync(candidate.SessionId)); // ACK alone does not prove a safe display state.
+        }
+        finally { CryptographicOperations.ZeroMemory(token); }
+    }
+
     [Fact]
     public async Task AlreadyCanceledManualStopDoesNotSuppressLaterNetworkCleanup()
     {
@@ -335,6 +448,225 @@ public sealed class VaultTests
     }
 
     [Fact]
+    public async Task InitialScreenCreateDoesNotReportSuccessIfGrantRevokedDuringSave()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        var protector = new BlockingScreenProtector();
+        await using var settings = await MultiPeerSettingsStore.OpenAsync(System.IO.Path.Combine(folder.Path, "settings"), protector);
+        var existingKey = new string('A', 64);
+        await settings.SetAsync(existingKey, new MultiPeerFileSettings(PreviewRefreshSeconds: 60));
+        await using var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop",
+            System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        // Runtime start retains active grants; write an unrelated pre-existing setting after startup.
+        await settings.SetAsync(existingKey, new MultiPeerFileSettings(PreviewRefreshSeconds: 60));
+        protector.BlockNext = true;
+        var create = Task.Run(() => runtime.CreateScreenTopologyIfAbsentAsync(
+            [new("shared", false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])], default));
+        try
+        {
+            await protector.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(await vault.RevokeAsync("mac"));
+        }
+        finally { protector.Release.Set(); }
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => create);
+        Assert.Contains("配对", error.Message);
+#if DISPLAY_LINK_CANDIDATE
+        var safe = (await runtime.GetScreenTopologyAsync(default))!;
+        Assert.DoesNotContain("mac", safe.Peers);
+        Assert.DoesNotContain(safe.Screens.SelectMany(screen => screen.Attachments), item => item.DeviceName == "mac");
+#else
+        Assert.Null(await runtime.GetScreenTopologyAsync(default));
+#endif
+        Assert.Equal(60, settings.Get(existingKey).PreviewRefreshSeconds);
+        var retained = Assert.Single(settings.GetScreenConfiguration()!.Screens);
+        Assert.False(retained.AutoSwitchEnabled);
+    }
+
+    [Fact]
+    public async Task CompetingInitialScreenCreatesCommitExactlyOnce()
+    {
+        using var folder = new Fixture();
+        await using var settings = await MultiPeerSettingsStore.OpenAsync(System.IO.Path.Combine(folder.Path, "settings"), new WindowsCredentialProtector());
+        MultiScreenConfiguration Create(string screen) => new("desktop", [new("mac", new string('A', 64))],
+            [new(screen, false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])]);
+        async Task<bool> Attempt(string name)
+        {
+            try { await settings.CreateScreenConfigurationIfAbsentAsync(Create(name)); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+        var attempts = await Task.WhenAll(Attempt("first"), Attempt("second"));
+        Assert.Equal(1, attempts.Count(value => value));
+        Assert.Contains(Assert.Single(settings.GetScreenConfiguration()!.Screens).ScreenId, new[] { "first", "second" });
+    }
+
+    [Fact]
+    public async Task CandidateRetainsHiddenTopologyAfterRevokeRestartAndRefusesInitialReplacement()
+    {
+        using var folder = new Fixture();
+        var settingsDirectory = System.IO.Path.Combine(folder.Path, "settings");
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        await using (var settings = await MultiPeerSettingsStore.OpenDisplayCandidateAsync(settingsDirectory, new WindowsCredentialProtector()))
+        await using (var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop",
+            System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings))
+        {
+            await runtime.StartAsync(vault.GetTrustedDevices(), default);
+            await runtime.CreateScreenTopologyIfAbsentAsync([new("shared", false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])], default);
+            var unrelated = new string('B', 64);
+            await settings.SetAsync(unrelated, new MultiPeerFileSettings(ClipboardEnabled: true));
+            await runtime.StopAsync(default);
+            await vault.RevokeAsync("mac");
+            await vault.AddConfirmedAsync("mac", new string('2', 64));
+            await runtime.StartAsync(vault.GetTrustedDevices(), default);
+#if DISPLAY_LINK_CANDIDATE
+            var safe = (await runtime.GetScreenTopologyAsync(default))!;
+            Assert.DoesNotContain("mac", safe.Peers);
+            Assert.DoesNotContain(safe.Screens.SelectMany(screen => screen.Attachments), item => item.DeviceName == "mac");
+#else
+            Assert.Null(await runtime.GetScreenTopologyAsync(default));
+#endif
+            Assert.Equal("shared", Assert.Single(settings.GetScreenConfiguration()!.Screens).ScreenId);
+            Assert.False(settings.Get(unrelated).ClipboardEnabled);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CreateScreenTopologyIfAbsentAsync(
+                [new("replacement", false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])], default));
+            await runtime.StopAsync(default);
+        }
+        await using var reopened = await MultiPeerSettingsStore.OpenDisplayCandidateAsync(settingsDirectory, new WindowsCredentialProtector());
+        Assert.Equal("shared", Assert.Single(reopened.GetScreenConfiguration()!.Screens).ScreenId);
+    }
+
+#if DISPLAY_LINK_CANDIDATE
+    [Fact]
+    public async Task AppendDraftPreservesOtherScreensAndRejectsStaleOrReplacedGrant()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        await vault.AddConfirmedAsync("laptop", new string('3', 64));
+        await using var settings = await MultiPeerSettingsStore.OpenDisplayCandidateAsync(System.IO.Path.Combine(folder.Path, "settings"), new WindowsCredentialProtector());
+        await using var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop", System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        MultiScreenDefinition first = new("first", false, [new("desktop", "local-1", 15), new("mac", null, 16)]);
+        MultiScreenDefinition second = new("second", false, [new("desktop", "local-2", 27), new("laptop", null, 28)]);
+        await runtime.CreateScreenTopologyIfAbsentAsync([first], default);
+        var snapshot = (await runtime.GetScreenTopologyAsync(default))!;
+        await runtime.AppendDisabledScreenDraftAsync(snapshot, second, default);
+        var current = (await runtime.GetScreenTopologyAsync(default))!;
+        Assert.Equal(2, current.Screens.Count);
+        Assert.Contains(current.Screens, screen => screen.ScreenId == "first" && screen.Attachments[0].Input == 15);
+        Assert.Contains(current.Screens, screen => screen.ScreenId == "second" && !screen.AutoSwitchEnabled);
+        Assert.Equal(2, settings.GetScreenConfiguration()!.Peers.Count);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.AppendDisabledScreenDraftAsync(snapshot,
+            new("third", false, [new("desktop", "local-3", 31), new("mac", null, 32)]), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => runtime.AppendDisabledScreenDraftAsync(current,
+            new("duplicate", false, [new("desktop", "local-1", 31), new("mac", null, 32)]), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.AppendDisabledScreenDraftAsync(current,
+            new MultiScreenDefinition("third", false, [new("desktop", "local-3", 31), new("mac", null, 32)]) { AutoSwitchEnabled = true }, default));
+        await Assert.ThrowsAsync<ArgumentException>(() => runtime.AppendDisabledScreenDraftAsync(current,
+            new("third", false, [new("desktop", "local-3", 31), new("unknown", null, 32)]), default));
+        await vault.RevokeAsync("mac");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.AppendDisabledScreenDraftAsync(current,
+            new("third", false, [new("desktop", "local-3", 31), new("laptop", null, 32)]), default));
+        Assert.Equal(2, settings.GetScreenConfiguration()!.Screens.Count);
+    }
+
+    [Fact]
+    public async Task DisabledScreenDraftCanBeReopenedAndCorrectedButRejectsStaleOrRevokedSnapshot()
+    {
+        using var folder = new Fixture();
+        var settingsDirectory = System.IO.Path.Combine(folder.Path, "settings");
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        MultiScreenDefinition original = new("shared", false, [new("desktop", "local", 15), new("mac", null, 16)]);
+        await using (var settings = await MultiPeerSettingsStore.OpenDisplayCandidateAsync(settingsDirectory, new WindowsCredentialProtector()))
+        await using (var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop", System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings))
+        {
+            await runtime.StartAsync(vault.GetTrustedDevices(), default);
+            await runtime.CreateScreenTopologyIfAbsentAsync([original, new("other", true, [new("mac", null, null)])], default);
+            await runtime.StopAsync(default);
+        }
+        await using var reopened = await MultiPeerSettingsStore.OpenDisplayCandidateAsync(settingsDirectory, new WindowsCredentialProtector());
+        await using var later = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop", System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), reopened);
+        await later.StartAsync(vault.GetTrustedDevices(), default);
+        var snapshot = (await later.GetScreenTopologyAsync(default))!.Screens.Single(screen => screen.ScreenId == "shared");
+        var corrected = snapshot with { Attachments = [new("desktop", "local", 27), new("mac", null, 28)] };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => later.UpdateDisabledScreenDraftAsync(snapshot, corrected with { AutoSwitchEnabled = true }, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => later.UpdateDisabledScreenDraftAsync(snapshot, corrected with { Attachments = [new("desktop", "other-local", 27), new("mac", null, 28)] }, default));
+        await later.UpdateDisabledScreenDraftAsync(snapshot, corrected, default);
+        var view = (await later.GetScreenTopologyAsync(default))!.Screens;
+        Assert.Equal(27u, view.Single(screen => screen.ScreenId == "shared").Attachments[0].Input);
+        Assert.True(view.Single(screen => screen.ScreenId == "other").IsBuiltIn);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => later.UpdateDisabledScreenDraftAsync(snapshot, corrected, default));
+        var current = view.Single(screen => screen.ScreenId == "shared");
+        await vault.RevokeAsync("mac");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => later.UpdateDisabledScreenDraftAsync(current, corrected, default));
+        Assert.Equal(27u, reopened.GetScreenConfiguration()!.Screens.Single(screen => screen.ScreenId == "shared").Attachments[0].Input);
+    }
+#endif
+
+    [Fact]
+    public async Task InitialScreenTopologyCannotReplaceAnExistingOrHiddenMapping()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        await using var settings = await MultiPeerSettingsStore.OpenAsync(System.IO.Path.Combine(folder.Path, "settings"), new WindowsCredentialProtector());
+        await using var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop",
+            System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        MultiScreenDefinition[] initial = [new("shared", false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])];
+        MultiScreenDefinition[] replacement = [new("replacement", false, [new("desktop", "host-monitor", 15), new("mac", null, 16)])];
+        await runtime.CreateScreenTopologyIfAbsentAsync(initial, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CreateScreenTopologyIfAbsentAsync(replacement, default));
+        await vault.RevokeAsync("mac");
+#if DISPLAY_LINK_CANDIDATE
+        var safe = (await runtime.GetScreenTopologyAsync(default))!;
+        Assert.DoesNotContain("mac", safe.Peers);
+        Assert.DoesNotContain(safe.Screens.SelectMany(screen => screen.Attachments), item => item.DeviceName == "mac");
+#else
+        Assert.Null(await runtime.GetScreenTopologyAsync(default));
+#endif
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CreateScreenTopologyIfAbsentAsync(replacement, default));
+        Assert.Equal("shared", Assert.Single(settings.GetScreenConfiguration()!.Screens).ScreenId);
+    }
+
+    [Fact]
+    public async Task LiveRuntimeDoesNotExposeScreenMappingAfterDeviceIsRevokedAndRepaired()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(System.IO.Path.Combine(folder.Path, "vault"), new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("mac", new string('2', 64));
+        await using var settings = await MultiPeerSettingsStore.OpenAsync(System.IO.Path.Combine(folder.Path, "settings"), new WindowsCredentialProtector());
+        await using var runtime = new MultiPeerRuntime(vault, System.IO.Path.Combine(folder.Path, "runtime"), "desktop",
+            System.Net.IPAddress.Loopback, 0, 0, peers => new FakeKeyboard(peers), settings);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        await runtime.SetScreenTopologyAsync([new("shared", false, [new("desktop", "host-monitor", 15), new("mac", "mac-monitor", 16)])], default);
+        Assert.NotNull(await runtime.GetScreenTopologyAsync(default));
+        await vault.RevokeAsync("mac");
+#if DISPLAY_LINK_CANDIDATE
+        var safe = (await runtime.GetScreenTopologyAsync(default))!;
+        Assert.DoesNotContain("mac", safe.Peers);
+        Assert.DoesNotContain(safe.Screens.SelectMany(screen => screen.Attachments), item => item.DeviceName == "mac");
+#else
+        Assert.Null(await runtime.GetScreenTopologyAsync(default));
+#endif
+        await vault.AddConfirmedAsync("mac", new string('2', 64)); // Same name and fingerprint, but a new grant.
+#if DISPLAY_LINK_CANDIDATE
+        safe = (await runtime.GetScreenTopologyAsync(default))!;
+        Assert.DoesNotContain("mac", safe.Peers);
+        Assert.DoesNotContain(safe.Screens.SelectMany(screen => screen.Attachments), item => item.DeviceName == "mac");
+#else
+        Assert.Null(await runtime.GetScreenTopologyAsync(default));
+#endif
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.SetScreenTopologyAsync(
+            [new("replacement", false, [new("desktop", "host-monitor", 15), new("mac", "mac-monitor", 16)])], default));
+        Assert.Equal("shared", Assert.Single(settings.GetScreenConfiguration()!.Screens).ScreenId); // Preserve the old setting.
+    }
+
+    [Fact]
     public async Task MonitorGroupSavesAllDevicesTogetherAndRetainsOldValuesOnFailure()
     {
         using var folder = new Fixture();
@@ -489,6 +821,9 @@ public sealed class VaultTests
         Assert.False((await one.GetStatusAsync()).CaptureRequested);
         await mini.SetPreviewEnabledAsync(true);
         Assert.True((await two.GetStatusAsync()).CaptureRequested);
+        await mini.SelectDeviceAsync("one"); await mini.RefreshAsync();
+        Assert.True((await one.GetStatusAsync()).CaptureRequested);
+        Assert.False((await two.GetStatusAsync()).CaptureRequested);
     }
 
     [Fact]
@@ -498,6 +833,28 @@ public sealed class VaultTests
         Assert.NotNull(previous);
         Assert.Equal(30, previous.PreviewRefreshSeconds);
         Assert.Null(previous.Monitor);
+        Assert.False(previous.ViewPreviewEnabled);
+        Assert.False(previous.SharePreviewEnabled);
+    }
+
+    [Fact]
+    public async Task DeviceClipboardAndPreviewChoicesSurviveStoreReopen()
+    {
+        using var folder = new Fixture();
+        var key = new string('A', 64);
+        var other = new string('B', 64);
+        await using (var store = await MultiPeerSettingsStore.OpenAsync(folder.Path, new WindowsCredentialProtector()))
+            await Task.WhenAll(
+                store.UpdateAsync(key, old => old with { ClipboardEnabled = true }),
+                store.UpdateAsync(key, old => old with { ViewPreviewEnabled = true }),
+                store.UpdateAsync(key, old => old with { SharePreviewEnabled = true }));
+        await using var reopened = await MultiPeerSettingsStore.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        Assert.True(reopened.Get(key).ClipboardEnabled);
+        Assert.True(reopened.Get(key).ViewPreviewEnabled);
+        Assert.True(reopened.Get(key).SharePreviewEnabled);
+        Assert.False(reopened.Get(other).ClipboardEnabled);
+        Assert.False(reopened.Get(other).ViewPreviewEnabled);
+        Assert.False(reopened.Get(other).SharePreviewEnabled);
     }
 
     [Fact]
@@ -580,6 +937,296 @@ public sealed class VaultTests
         await runtime.StartAsync(vault.GetTrustedDevices(), default);
         keyboard.ExternalFocus("one");
         Assert.Equal("one", await display.Seen.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
+    public async Task LanCandidateRuntimeRoutesConfirmedRemoteScreenViaBoundTlsEndpoint()
+    {
+        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
+        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var tokenText = await vault.AddConfirmedAsync("one", new string('1', 64));
+        var token = Convert.FromBase64String(tokenText);
+        var grant = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(token));
+        var config = new MultiScreenConfiguration("host", [new("one", grant)],
+            [new("shared", false, [new("host", "host-screen", 15), new("one", "peer-screen", 16)]) { AutoSwitchEnabled = true }]);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(token);
+        var epoch = Guid.NewGuid(); var keyboard = new StatefulKeyboard(); keyboard.ExternalFocus("one");
+        var queue = GrantBoundDisplayCandidate.Create(vault, config, "shared", "one", epoch);
+        var topology = MultiScreenTopology.Create("host", ["one"], config.Screens);
+        var screens = new MultiScreenDisplayState(topology); screens.ConfirmVisible("shared", "one");
+        var router = new GrantBoundScreenRouter(vault, config, _ => null, new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = queue });
+        var receive = System.IO.Path.Combine(folder.Path, "receive");
+        var shared = System.IO.Path.Combine(folder.Path, "shared"); Directory.CreateDirectory(shared);
+        await File.WriteAllTextAsync(System.IO.Path.Combine(shared, "visible.txt"), "synthetic share");
+        await using var settings = await MultiPeerSettingsStore.OpenAsync(System.IO.Path.Combine(folder.Path, "settings"), new WindowsCredentialProtector());
+        await settings.SetAsync(grant, new MultiPeerFileSettings(receive, [new("test-share", "test-share", shared)]));
+        var runtime = MultiPeerRuntime.CreateForLanDisplayGraphCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host", binding,
+            _ => keyboard, k => new CandidateDisplaySession(new MultiScreenDisplayCoordinator(topology, screens, k.GetStateAsync, router, TimeSpan.FromSeconds(3)), router), settings);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        await using var client = MultiPeerCollaborationClient.Open(new MultiPeerInvitation
+        { Host = address.ToString(), Port = runtime.ControlPort, DataPort = Assert.Single(runtime.Devices).DataPort, HostName = "host", PeerName = "one",
+            CertificateSha256 = runtime.CertificateSha256!, Token = tokenText }, true);
+        Assert.Equal("visible.txt", Assert.Single((await client.ListSharedAsync("test-share")).Items).Name);
+        var source = System.IO.Path.Combine(folder.Path, "send.txt"); await File.WriteAllTextAsync(source, "synthetic received");
+        Assert.Equal("synthetic received", await File.ReadAllTextAsync(Assert.Single((await client.SendFilesAsync([source])).SavedPaths)));
+        var switching = runtime.SwitchKeyboardAsync("host", default);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        MultiPeerDisplayRequest? command = null;
+        while (command is null)
+        {
+            command = (await client.GetStatusAsync(timeout.Token, displayEpoch: epoch)).DisplayRequest;
+            if (command is null) await Task.Delay(20, timeout.Token);
+        }
+        Assert.Equal("shared", command.MonitorId);
+        Assert.Equal(16u, command.ExpectedInput); Assert.Equal(15u, command.TargetInput);
+        await client.CompleteDisplayRequestAsync(command.Id, "acceptedUnverified", timeout.Token);
+        Assert.Equal("acceptedUnverified", (await switching.WaitAsync(timeout.Token)).VideoStatus);
+        Assert.Null(screens.VisibleDevice("shared"));
+        // The candidate deliberately refuses to claim a clean shutdown while
+        // the physical screen state is unknown, even after an accepted ACK.
+        await Assert.ThrowsAsync<AggregateException>(async () => await runtime.DisposeAsync());
+    }
+
+    [Fact]
+    public async Task CandidateRouterRejectsForgedInputBeforeQueueing()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var secret = await vault.AddConfirmedAsync("one", new string('1', 64));
+        var token = Convert.FromBase64String(secret);
+        var config = new MultiScreenConfiguration("host", [new("one", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(token)))],
+            [new("shared", false, [new("host", "host-screen", 15), new("one", "peer-screen", 16)]) { AutoSwitchEnabled = true }]);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(token);
+        var queue = GrantBoundDisplayCandidate.Create(vault, config, "shared", "one", Guid.NewGuid());
+        var router = new GrantBoundScreenRouter(vault, config, _ => null, new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = queue });
+        var forged = new MultiScreenPendingSwitch(Guid.NewGuid(), "host", 2, new("shared", "one", "peer-screen", 16, 99));
+        Assert.Equal("notAttempted", (await router.ExecuteAsync(forged)).Status);
+        Assert.True(await queue.TryRetireAsync(queue.SessionId));
+    }
+
+    [Fact]
+    public async Task CandidateRouterRejectsEndpointForAnotherPeer()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var a = Convert.FromBase64String(await vault.AddConfirmedAsync("one", new string('1', 64)));
+        var b = Convert.FromBase64String(await vault.AddConfirmedAsync("two", new string('2', 64)));
+        var config = new MultiScreenConfiguration("host", [new("one", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(a))),
+            new("two", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b)))],
+            [new("shared", false, [new("host", "host-screen", 15), new("one", "peer-screen", 16), new("two", "peer-screen", 17)]) { AutoSwitchEnabled = true }]);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(a); System.Security.Cryptography.CryptographicOperations.ZeroMemory(b);
+        var other = GrantBoundDisplayCandidate.Create(vault, config, "shared", "two", Guid.NewGuid());
+        Assert.Throws<UnauthorizedAccessException>(() => new GrantBoundScreenRouter(vault, config, _ => null,
+            new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = other }));
+        Assert.True(await other.TryRetireAsync(other.SessionId));
+    }
+
+    [Fact]
+    public async Task CandidateRouterRejectsOldTopologyOrChangedScreenGrants()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var a = Convert.FromBase64String(await vault.AddConfirmedAsync("one", new string('1', 64)));
+        var b = Convert.FromBase64String(await vault.AddConfirmedAsync("two", new string('2', 64)));
+        var first = new MultiScreenPeerGrant("one", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(a)));
+        var second = new MultiScreenPeerGrant("two", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b)));
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(a); System.Security.Cryptography.CryptographicOperations.ZeroMemory(b);
+        var host = new MultiScreenAttachment("host", "host-screen", 15);
+        var one = new MultiScreenAttachment("one", "one-screen", 16);
+        var two = new MultiScreenAttachment("two", "two-screen", 17);
+        var oldConfig = new MultiScreenConfiguration("host", [first],
+            [new("shared", false, [host, one]) { AutoSwitchEnabled = true }]);
+        var expanded = new MultiScreenConfiguration("host", [first, second],
+            [new("shared", false, [host, one, two]) { AutoSwitchEnabled = true }]);
+        var oldQueue = GrantBoundDisplayCandidate.Create(vault, oldConfig, "shared", "one", Guid.NewGuid());
+        Assert.Throws<UnauthorizedAccessException>(() => new GrantBoundScreenRouter(vault, expanded, _ => null,
+            new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = oldQueue }));
+        Assert.True(await oldQueue.TryRetireAsync(oldQueue.SessionId));
+        var fullQueue = GrantBoundDisplayCandidate.Create(vault, expanded, "shared", "one", Guid.NewGuid());
+        var changedIdentity = expanded with { Screens = [new("shared", false, [host, one, two with { LocalMonitorId = "replacement-monitor" }]) { AutoSwitchEnabled = true }] };
+        var changedHostIdentity = expanded with { Screens = [new("shared", false, [host with { LocalMonitorId = "host-replaced" }, one, two]) { AutoSwitchEnabled = true }] };
+        var changedSourceIdentity = expanded with { Screens = [new("shared", false, [host, one with { LocalMonitorId = "source-replaced" }, two]) { AutoSwitchEnabled = true }] };
+        var changedInput = expanded with { Screens = [new("shared", false, [host, one, two with { Input = 18 }]) { AutoSwitchEnabled = true }] };
+        var changedGrant = expanded with { Peers = [first, second with { GrantKey = new string('F', 64) }] };
+        var changedSourceGrant = expanded with { Peers = [first with { GrantKey = new string('E', 64) }, second] };
+        var disabled = expanded with { Screens = [new("shared", false, [host, one, two]) { AutoSwitchEnabled = false }] };
+        foreach (var changed in new[] { changedIdentity, changedHostIdentity, changedSourceIdentity, changedInput, changedGrant, changedSourceGrant, disabled })
+            Assert.Throws<UnauthorizedAccessException>(() => new GrantBoundScreenRouter(vault, changed, _ => null,
+                new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = fullQueue }));
+        _ = new GrantBoundScreenRouter(vault, expanded, _ => null, new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = fullQueue });
+        Assert.True(await fullQueue.TryRetireAsync(fullQueue.SessionId));
+    }
+
+    [Fact]
+    public async Task CandidateSessionCannotUseAnotherRouterEndpointGraph()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var token = Convert.FromBase64String(await vault.AddConfirmedAsync("one", new string('1', 64)));
+        var config = new MultiScreenConfiguration("host", [new("one", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(token)))],
+            [new("shared", false, [new("host", "host-screen", 15), new("one", "peer-screen", 16)]) { AutoSwitchEnabled = true }]);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(token);
+        var queue = GrantBoundDisplayCandidate.Create(vault, config, "shared", "one", Guid.NewGuid());
+        var router = new GrantBoundScreenRouter(vault, config, _ => null, new Dictionary<string, GrantBoundDisplayCandidate> { ["one"] = queue });
+        var otherRouter = new GrantBoundScreenRouter(vault, config, _ => null, new Dictionary<string, GrantBoundDisplayCandidate>());
+        var topology = MultiScreenTopology.Create("host", ["one"], config.Screens);
+        var state = new MultiScreenDisplayState(topology);
+        var display = new MultiScreenDisplayCoordinator(topology, state, _ => Task.FromResult(new DeskLinkState()), router, TimeSpan.FromSeconds(1));
+        Assert.Throws<ArgumentException>(() => new CandidateDisplaySession(display, otherRouter));
+        Assert.Same(queue, new CandidateDisplaySession(display, router).PeerEndpoints["one"]);
+        Assert.True(await queue.TryRetireAsync(queue.SessionId));
+    }
+
+    [Theory]
+    [InlineData("forged")]
+    [InlineData("revoked_before_read")]
+    [InlineData("revoked_during_read")]
+    [InlineData("valid")]
+    public async Task LocalCandidateRequiresApprovedTargetAndCurrentPeerGrant(string scenario)
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var first = Convert.FromBase64String(await vault.AddConfirmedAsync("one", new string('1', 64)));
+        var second = Convert.FromBase64String(await vault.AddConfirmedAsync("two", new string('2', 64)));
+        var config = new MultiScreenConfiguration("host", [new("one", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(first))),
+            new("two", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(second)))],
+            [new("shared", false, [new("host", "host-screen", 15), new("one", "one-screen", 16), new("two", "two-screen", 17)]) { AutoSwitchEnabled = true }]);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(first);
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(second);
+        var device = new LocalRouterDevice { PauseRead = scenario == "revoked_during_read" };
+        var guard = new MultiPeerDisplayCommandGuard("shared", [15u, 16u, 17u]);
+        var executor = new MultiPeerDisplayExecutor(guard, device);
+        var router = new GrantBoundScreenRouter(vault, config, _ => new LocalScreenExecutor(guard.Epoch, "host-screen", executor),
+            new Dictionary<string, GrantBoundDisplayCandidate>());
+        var plan = new MultiScreenSwitchPlan("shared", "host", "host-screen", 15, scenario == "forged" ? 17u : 16u);
+        var command = new MultiScreenPendingSwitch(Guid.NewGuid(), "one", 4, plan);
+        if (scenario == "revoked_before_read") await vault.RevokeAsync("one");
+        var work = router.ExecuteAsync(command);
+        if (scenario == "revoked_during_read")
+        {
+            await device.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await vault.RevokeAsync("one");
+            device.ContinueRead.TrySetResult();
+        }
+        var result = await work.WaitAsync(TimeSpan.FromSeconds(3));
+        if (scenario == "valid") { Assert.Equal("acceptedUnverified", result.Status); Assert.Equal(1, device.Writes); }
+        else { Assert.NotEqual("acceptedUnverified", result.Status); Assert.Equal(0, device.Writes); }
+    }
+
+    [Fact]
+    public async Task LanDisplayGraphRejectsSyntheticBindingBeforeAnyRuntimeStart()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        var address = System.Net.IPAddress.Parse("192.168.123.45");
+        var binding = VerifiedLanBinding.FromSnapshots(address, true,
+            [new LanInterfaceSnapshot("fake", "fake", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet,
+                System.Net.NetworkInformation.OperationalStatus.Up, [address], "fake-id")]);
+        var root = System.IO.Path.Combine(folder.Path, "runtime-not-created");
+        Assert.Throws<InvalidOperationException>(() => MultiPeerRuntime.CreateForLanDisplayGraphCandidate(vault, root, "host", binding,
+            _ => new StatefulKeyboard(), _ => throw new InvalidOperationException()));
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
+    public async Task CandidateRuntimeCreatesDisplayForEachKeyboardSessionAndIgnoresOldFocus()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("one", new string('1', 64));
+        var keyboards = new List<StatefulKeyboard>();
+        var displays = new List<SessionDisplay>();
+        await using var runtime = MultiPeerRuntime.CreateForDisplayCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host",
+            _ => { var keyboard = new StatefulKeyboard(); keyboards.Add(keyboard); return keyboard; },
+            keyboard => { Assert.Same(keyboards[^1], keyboard); var display = new SessionDisplay(); displays.Add(display); return display; });
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        keyboards[0].ExternalFocus("one");
+        Assert.Equal("one", await displays[0].Seen.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        await runtime.StopAsync(default);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        Assert.Equal(2, displays.Count);
+        Assert.NotSame(keyboards[0], keyboards[1]);
+        keyboards[0].ExternalFocus("one");
+        await Task.Delay(100);
+        Assert.False(displays[1].Seen.Task.IsCompleted);
+        keyboards[1].ExternalFocus("one");
+        Assert.Equal("one", await displays[1].Seen.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(1, displays[0].Calls);
+        await runtime.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task CandidateRuntimeDoesNotReplaceUnresolvedDisplaySession()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("one", new string('1', 64));
+        var display = new SessionDisplay { HoldOnApply = true };
+        var created = 0;
+        await using var runtime = MultiPeerRuntime.CreateForDisplayCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host",
+            _ => new StatefulKeyboard(), _ => { created++; return display; });
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        Assert.False(display.HasUnresolvedOperation);
+        Assert.Equal("acceptedUnverified", (await runtime.SwitchKeyboardAsync("one", default)).VideoStatus);
+        Assert.True(display.HasUnresolvedOperation);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StopAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartAsync(vault.GetTrustedDevices(), default));
+        Assert.Equal(1, created);
+        display.Resolve();
+        await runtime.StopAsync(default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartAsync(vault.GetTrustedDevices(), default));
+        Assert.Equal(1, created);
+    }
+
+    [Fact]
+    public async Task CandidateRejectsDisplayWithoutLifetimeAndCleansUpFailedStart()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("one", new string('1', 64));
+        var tries = 0;
+        await using var runtime = MultiPeerRuntime.CreateForDisplayCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host",
+            _ => new StatefulKeyboard(), _ => ++tries == 1 ? new RecordingDisplay() : new SessionDisplay());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartAsync(vault.GetTrustedDevices(), default));
+        Assert.Empty(runtime.Devices);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        Assert.Single(runtime.Devices);
+        await runtime.StopAsync(default);
+    }
+
+    [Fact]
+    public async Task CandidateRejectsAReusedDisplayFromAnEarlierSession()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("one", new string('1', 64));
+        var oldDisplay = new SessionDisplay();
+        await using var runtime = MultiPeerRuntime.CreateForDisplayCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host",
+            _ => new StatefulKeyboard(), _ => oldDisplay);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        await runtime.StopAsync(default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartAsync(vault.GetTrustedDevices(), default));
+        Assert.Empty(runtime.Devices);
+    }
+
+    [Fact]
+    public async Task CandidateRejectsDisplayFromANonAdjacentEarlierSession()
+    {
+        using var folder = new Fixture();
+        await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
+        await vault.AddConfirmedAsync("one", new string('1', 64));
+        var first = new SessionDisplay(); var second = new SessionDisplay(); var number = 0;
+        await using var runtime = MultiPeerRuntime.CreateForDisplayCandidate(vault, System.IO.Path.Combine(folder.Path, "runtime"), "host",
+            _ => new StatefulKeyboard(), _ => ++number == 2 ? second : first);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        await runtime.StopAsync(default);
+        await runtime.StartAsync(vault.GetTrustedDevices(), default);
+        await runtime.StopAsync(default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.StartAsync(vault.GetTrustedDevices(), default));
+        Assert.Empty(runtime.Devices);
     }
 
     [Fact]
@@ -1836,6 +2483,22 @@ public sealed class VaultTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    private sealed class LocalRouterDevice : IMultiPeerDisplayDevice
+    {
+        public bool PauseRead { get; init; }
+        public int Writes { get; private set; }
+        public TaskCompletionSource ReadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ContinueRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<DisplayInputObservation> ReadAsync(string monitor, CancellationToken ct)
+        {
+            ReadEntered.TrySetResult();
+            if (PauseRead) await ContinueRead.Task.WaitAsync(ct);
+            return new(15, true);
+        }
+        public Task<DisplaySwitchOutcome> WriteAsync(string monitor, uint input, CancellationToken ct)
+        { Writes++; return Task.FromResult(new DisplaySwitchOutcome("acceptedUnverified")); }
+    }
+
     private sealed class StatefulKeyboard : IMultiPeerKeyboard, IMultiPeerKeyboardFocusEvents
     {
         private readonly object sync = new();
@@ -1843,6 +2506,9 @@ public sealed class VaultTests
         private long revision = 1;
         public string? FailTarget { get; set; }
         public string? NextExternalFocus { get; set; }
+        public Exception? NextStateError { get; set; }
+        public bool TestDisplaySuppressed, TestDisconnected;
+        public void AdvanceRevisionWithoutEvent() { lock (sync) revision++; }
         public event EventHandler<FocusChangedEvent>? FocusChanged;
         public void ExternalFocus(string target)
         {
@@ -1853,8 +2519,13 @@ public sealed class VaultTests
         public Task<DeskLinkState> StartAsync(CancellationToken ct) => GetStateAsync(ct);
         public Task<DeskLinkState> GetStateAsync(CancellationToken ct)
         {
-            lock (sync) return Task.FromResult(new DeskLinkState { ProcessState = DeskLinkProcessState.Running,
-                NativeControlAvailable = true, ActiveComputer = active, Revision = revision, ConnectedComputers = ["one", "two"] });
+            lock (sync)
+            {
+                if (NextStateError is { } error) { NextStateError = null; throw error; }
+                return Task.FromResult(new DeskLinkState { ProcessState = DeskLinkProcessState.Running,
+                    NativeControlAvailable = true, ActiveComputer = active, Revision = revision,
+                    DisplaySuppressed = TestDisplaySuppressed, ConnectedComputers = TestDisconnected ? [] : ["one", "two"] });
+            }
         }
         public Task<DeskLinkSwitchResult> SwitchIfCurrentAsync(string target, string expected, long expectedRevision, CancellationToken ct)
         {
@@ -1882,6 +2553,23 @@ public sealed class VaultTests
         public TaskCompletionSource<string> Seen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<DisplaySwitchOutcome> ApplyAsync(string computer, CancellationToken cancellationToken)
         { Seen.TrySetResult(computer); return Task.FromResult(new DisplaySwitchOutcome("verified")); }
+    }
+
+    private sealed class SessionDisplay : IUnifiedDisplayControl, IDisplayOperationLifetime
+    {
+        public TaskCompletionSource<string> Seen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls { get; private set; }
+        private bool pending;
+        public bool HoldOnApply { get; set; }
+        public bool HasUnresolvedOperation => pending;
+        public void Resolve() => pending = false;
+        public Task<DisplaySwitchOutcome> ApplyAsync(string computer, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Seen.TrySetResult(computer);
+            pending = HoldOnApply;
+            return Task.FromResult(new DisplaySwitchOutcome(pending ? "acceptedUnverified" : "verified"));
+        }
     }
 
     private sealed class SyntheticLiveCapture : ILivePreviewCaptureProvider
@@ -1954,6 +2642,25 @@ public sealed class VaultTests
         using var output = new MemoryStream();
         encoder.Save(output);
         return new PreviewFrame { State = "live", Width = 1, Height = 1, JpegBytes = output.ToArray() };
+    }
+
+    private sealed class BlockingScreenProtector : IMultiDeviceSecretProtector
+    {
+        private readonly WindowsCredentialProtector inner = new();
+        public bool BlockNext { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Release { get; } = new();
+        public byte[] Protect(byte[] plaintext)
+        {
+            if (BlockNext)
+            {
+                BlockNext = false;
+                Entered.TrySetResult();
+                if (!Release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Synthetic settings write timed out.");
+            }
+            return inner.Protect(plaintext);
+        }
+        public byte[] Unprotect(byte[] ciphertext) => inner.Unprotect(ciphertext);
     }
 
     private sealed class FaultyProtector : IMultiDeviceSecretProtector

@@ -59,7 +59,9 @@ public sealed class SessionSecurityTests
             HasConflictingCore = _=>true,
             StartProcessAsync = (_,_)=>{started=true;throw new InvalidOperationException();}
         });
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>session.StartAsync());
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(()=>session.StartAsync());
+        Assert.Contains("其他键鼠共享程序", error.Message);
+        Assert.Contains("退出", error.Message);
         Assert.False(started);
     }
     private sealed class SyntheticProcess : IDeskflowOwnedProcess

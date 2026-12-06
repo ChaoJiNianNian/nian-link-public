@@ -3,6 +3,25 @@ namespace DesktopToolbox.Mac.Models;
 /// <summary>Allows a separate development profile without touching the normal user session.</summary>
 public sealed record MacStartupOptions(string? DataDirectory, bool StartupCheck)
 {
+    /// <summary>Use one stable app profile without accessing historical test profiles.</summary>
+    public MacStartupOptions ResolveMacProductProfile(string applicationDataDirectory)
+    {
+        if (!Path.IsPathFullyQualified(applicationDataDirectory)) throw new ArgumentException("无法确认应用资料目录。");
+        var root = Path.GetFullPath(Path.Combine(applicationDataDirectory, "NianLink"));
+        var own = Path.GetFullPath(Path.Combine(root, "MacDevice"));
+        var requested = DataDirectory ?? own;
+        if (!StartupCheck && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested)), own, StringComparison.Ordinal))
+            throw new ArgumentException("年年互联必须使用专用资料目录。");
+        if (StartupCheck && DataDirectory is null) throw new ArgumentException("启动检查必须显式指定独立资料目录。");
+        var forbidden = new[] { Path.Combine(applicationDataDirectory, "NianDesktopToolbox", "DeskLink"),
+            Path.Combine(root, "DeskLink"), Path.Combine(root, "DiscoveryCandidate"), Path.Combine(root, "MultiDeviceCandidate"),
+            Path.Combine(root, "DisplayLinkCandidate"), Path.Combine(root, "PreviewControlCandidate"), Path.Combine(root, "NativeInputCandidate") };
+        var candidate = requested;
+        foreach (var directory in forbidden) candidate = NativeCandidateProfile.Require(candidate, directory);
+        if (StartupCheck) candidate = NativeCandidateProfile.Require(candidate, own);
+        return this with { DataDirectory = candidate };
+    }
+
     public MacStartupOptions ResolveDiscoveryTestProfile(string applicationDataDirectory, string homeDirectory)
     {
         if (!Path.IsPathFullyQualified(homeDirectory) || DataDirectory is null || !Path.IsPathFullyQualified(DataDirectory))
@@ -79,6 +98,33 @@ public sealed record MacStartupOptions(string? DataDirectory, bool StartupCheck)
         candidate = NativeCandidateProfile.Require(candidate, Path.Combine(productRoot, "DeskLink"));
         candidate = NativeCandidateProfile.Require(candidate, Path.Combine(productRoot, "PreviewControlCandidate"));
         candidate = NativeCandidateProfile.Require(candidate, Path.Combine(productRoot, "NativeInputCandidate"));
+        return this with { DataDirectory = candidate };
+    }
+
+    public MacStartupOptions ResolveDisplayLinkCandidateProfile(string applicationDataDirectory)
+    {
+        if (!Path.IsPathFullyQualified(applicationDataDirectory)) throw new ArgumentException("无法确认显示联动候选资料根目录。");
+        if (StartupCheck && DataDirectory is null) throw new ArgumentException("启动检查必须显式指定独立资料目录。");
+        var root = Path.Combine(applicationDataDirectory, "NianLink");
+        var own = Path.GetFullPath(Path.Combine(root, "DisplayLinkCandidate"));
+        var requested = DataDirectory ?? own;
+        if (!StartupCheck && (!Path.IsPathFullyQualified(requested) ||
+            !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested)), own, StringComparison.Ordinal)))
+            throw new ArgumentException("显示联动候选必须使用专用资料目录。");
+        var forbidden = new[] { Path.Combine(applicationDataDirectory, "NianDesktopToolbox", "DeskLink"),
+            Path.Combine(root, "DeskLink"), Path.Combine(root, "MultiDeviceCandidate"), Path.Combine(root, "DiscoveryCandidate"),
+            Path.Combine(root, "PreviewControlCandidate"), Path.Combine(root, "NativeInputCandidate") };
+        var candidate = requested;
+        foreach (var directory in forbidden)
+        {
+            RejectDiscoveryProfileLinks(directory);
+            candidate = NativeCandidateProfile.Require(candidate, directory);
+        }
+        if (StartupCheck)
+        {
+            RejectDiscoveryProfileLinks(own);
+            candidate = NativeCandidateProfile.Require(candidate, own);
+        }
         return this with { DataDirectory = candidate };
     }
 

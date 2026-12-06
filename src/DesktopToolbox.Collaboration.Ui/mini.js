@@ -41,7 +41,7 @@
   }
   function clearFrame() {const image=q('[data-frame-image]');image.removeAttribute('src');image.hidden=true;q('[data-framebadge]').hidden=true;}
   const frameKey=frame=>frame?.capturedAtUtc||frame?.jpegBytes||null;
-  const refreshSeconds=()=>[1,5,10,30,60].includes(refreshIntent??snapshot?.previewRefreshSeconds)?refreshIntent??snapshot.previewRefreshSeconds:30;
+  const refreshSeconds=()=>[1,5,10,30,60].includes(refreshIntent??snapshot?.previewRefreshSeconds)?refreshIntent??snapshot.previewRefreshSeconds:1;
   function renderPreview() {
     if(!snapshot)return;
     const enabled=previewIntent??snapshot.previewEnabled;
@@ -56,7 +56,8 @@
       const image=q('[data-frame-image]'),url='data:image/jpeg;base64,'+bytes;
       if(image.getAttribute('src')!==url)image.src=url;image.hidden=false;q('[data-framebadge]').hidden=false;
     } else clearFrame();
-    q('[data-frame-status]').hidden=live;setText(q('[data-frame-status]'),stale?'画面暂未更新，正在等待新画面…':statusText(frame));setText(q('[data-frame-state]'),live?refreshSeconds()+' 秒刷新':stale?'画面暂未更新':enabled?'等待画面':'画面已关闭');
+    setText(q('[data-live-state]'),live?'实时':enabled?'等待画面':'已关闭');
+    q('[data-frame-status]').hidden=live;setText(q('[data-frame-status]'),stale?'画面暂未更新，正在等待新画面…':statusText(frame));setText(q('[data-frame-state]'),live?refreshSeconds()+' 秒刷新':stale?'画面暂未更新':'');
     measure();
   }
   function renderKeyboard() {
@@ -74,10 +75,13 @@
       const platform=button.dataset.switch,allowed=snapshot[platform==='Windows'?'canSwitchWindows':'canSwitchMac']===true;
       const multi=Array.isArray(snapshot.devices)&&snapshot.devices.length>0;
       const local=platform===(snapshot.platform==='Mac'?'Mac':'Windows');
-      const label=multi?(local?'本机':selectedDeviceLabel(snapshot)):platform;
+      // Short labels keep both buttons readable inside the narrow mini window.
+      const label=multi?(local?'Mac':'主控'):platform;
       const active=multi?snapshot.activeComputer===(local?snapshot.localDeviceName:snapshot.selectedDevice):snapshot.activeComputer===platform;
-      button.disabled=busy||!allowed;button.title=allowed?'':snapshot.keyboardSharingMessage||'请先在两台电脑启动键鼠共享';
-      button.setAttribute('aria-pressed',String(active));setText(button.querySelector('span'),active?label+' · 使用中':'切到 '+label);
+      const text=active?label+' 使用中':'切到 '+label;
+      button.dataset.fullLabel=multi?(local?snapshot.localDeviceName:selectedDeviceLabel(snapshot)):platform;
+      button.disabled=busy||!allowed;button.title=allowed?text:snapshot.keyboardSharingMessage||'请先在两台电脑启动键鼠共享';
+      button.setAttribute('aria-pressed',String(active));setText(button.querySelector('span'),text);
     }
   }
   async function changeKeyboard(action) {
@@ -107,7 +111,7 @@
   function selectedDeviceLabel(state) {const item=state.devices?.find(device=>device.name===state.selectedDevice);return typeof item?.label==='string'?item.label.slice(0,64):'对方设备';}
   function renderDeviceChoice(state) {
     const devices=Array.isArray(state.devices)?state.devices.filter(device=>device&&typeof device.name==='string'&&device.name.length>0&&device.name.length<=64).slice(0,4):[];
-    const container=q('[data-device-chooser]'),picker=q('[data-device-picker]');container.hidden=devices.length===0;
+    const container=q('[data-device-chooser]'),picker=q('[data-device-picker]');container.hidden=devices.length===0||(state.platform==='Mac'&&devices.length===1);
     const key=JSON.stringify(devices.map(device=>[device.name,typeof device.label==='string'?device.label.slice(0,64):device.name]));
     if(key!==lastDevicesKey){lastDevicesKey=key;const options=devices.map(device=>{const option=document.createElement('option');option.value=device.name;option.textContent=typeof device.label==='string'?device.label.slice(0,64):device.name;return option;});picker.replaceChildren(...options);}
     if(!deviceChanging)picker.value=devices.some(device=>device.name===state.selectedDevice)?state.selectedDevice:'';
@@ -137,9 +141,9 @@
     if(clipboardIntent!==null&&Boolean(next.clipboardEnabled)===clipboardIntent)clipboardIntent=null;
     const remote=Array.isArray(next.devices)&&next.devices.length?selectedDeviceLabel(next):(next.platform==='Mac'?'Windows':'Mac');
     document.documentElement.style.colorScheme=next.theme==='dark'?'dark':next.theme==='light'?'light':'light dark';
-    renderDeviceChoice(next);renderKeyboard();setText(q('[data-live-title]'),remote+' 实时画面');setText(q('[data-framebadge]'),remote+' · 桌面');
+    renderDeviceChoice(next);renderKeyboard();setText(q('[data-live-title]'),'对方画面');setText(q('[data-framebadge]'),remote+' · 桌面');
     q('[data-screen]').dataset.remote=remote;
-    q('[data-pin]').setAttribute('aria-pressed',String(Boolean(next.pinned)));q('.nl-drag').style.cursor=next.pinned?'default':'grab';
+    q('[data-pin]').setAttribute('aria-pressed',String(Boolean(next.pinned)));setText(q('[data-pin-label]'),next.pinned?'已固定':'固定');q('.nl-drag').style.cursor=next.pinned?'default':'grab';
     q('.nl-window').hidden=Boolean(next.collapsed);q('.nl-capsule').hidden=!next.collapsed;root.style.width=next.collapsed?'59px':'374px';
     const clipboard=clipboardIntent??next.clipboardEnabled;q('[data-clipboard-toggle]').checked=Boolean(clipboard);setText(q('[data-clip-caption]'),clipboard?'剪贴板 · 开':'剪贴板 · 关');q('[data-clip-dot]').hidden=!clipboard;setText(q('[data-clipboard-status]'),next.clipboardMessage||'剪贴板互通已暂停。');setText(q('[data-clipboard-privacy]'),'开启后，新复制的文字和链接可能发送到另一台电脑；单次最多 256 KB，超出请分段复制。');
     setText(q('[data-transfer-title]'),'发送到 '+remote);setText(q('[data-drag-label]'),'松开发送到 '+remote);setText(q('[data-receive-path]'),next.receiveDirectory?'本机收件：'+next.receiveDirectory:'本机收件目录未设置');setText(q('[data-share-path]'),next.sharedDirectory||(next.sharedFolderIsRemote===true?'来自主控 · 在线查看':next.platform==='Mac'?'来自 Windows · 在线查看':'尚未选择共享目录'));
@@ -214,7 +218,7 @@
     const dataStatus=document.createElement('div');dataStatus.className='nl-notice';dataStatus.setAttribute('data-keyboard-data-status','');keyboard.append(dataStatus);container.append(keyboard);
     const refreshRow=document.createElement('div');refreshRow.className='nl-settings-row';const refreshLabel=document.createElement('label');refreshLabel.textContent='画面刷新';refreshLabel.setAttribute('for','nl-preview-refresh');
     const refresh=document.createElement('select');refresh.id='nl-preview-refresh';refresh.setAttribute('data-preview-refresh','');refresh.setAttribute('aria-label','画面刷新间隔');
-    for(const seconds of [1,5,10,30,60]){const option=document.createElement('option');option.value=String(seconds);option.textContent=seconds+' 秒'+(seconds===30?'（默认）':'');refresh.append(option);}refresh.value='30';
+    for(const seconds of [1,5,10,30,60]){const option=document.createElement('option');option.value=String(seconds);option.textContent=seconds+' 秒'+(seconds===1?'（默认）':'');refresh.append(option);}refresh.value='1';
     refresh.addEventListener('change',async()=>{const seconds=Number(refresh.value);if(![1,5,10,30,60].includes(seconds)){refresh.value=String(refreshSeconds());return;}refreshIntent=seconds;refresh.disabled=true;renderPreview();try{await call('preview.setRefreshSeconds',{seconds});}catch(error){if(refreshIntent===seconds)refreshIntent=null;renderPreview();toast(error.message);}finally{refresh.disabled=false;}});
     refreshRow.append(refreshLabel,refresh);container.append(refreshRow);
     const refreshNote=document.createElement('p');refreshNote.className='nl-notice';refreshNote.setAttribute('data-preview-refresh-note','');refreshNote.textContent='采集 Windows 画面时，鼠标指针可能闪一下。';container.append(refreshNote);
@@ -233,7 +237,7 @@
     const toggle=document.createElement('input');toggle.type='checkbox';toggle.className='nl-toggle';toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','无线顺畅模式');toggle.setAttribute('data-wireless-toggle','');
     toggle.addEventListener('change',async()=>{toggle.disabled=true;await run('wireless.setEnabled',{enabled:toggle.checked});toggle.checked=Boolean(snapshot?.wireless?.enabled);toggle.disabled=!snapshot?.wireless?.canChange;});row.append(title,toggle);mac.append(row);
     const state=document.createElement('div');state.className='nl-notice';state.setAttribute('data-wireless-state','');mac.append(state);
-    const description=document.createElement('p');description.className='nl-notice';description.textContent='鼠标卡顿时开启，可能影响隔空投送和无线投屏。';mac.append(description);
+    const description=document.createElement('p');description.className='nl-notice';description.textContent='鼠标卡顿时开启，可能影响隔空投送和无线投屏；首次切换需授权一次，之后可即时开关。';mac.append(description);
     const retry=document.createElement('button');retry.className='nl-miniaction';retry.textContent='重试恢复';retry.setAttribute('data-wireless-retry','');retry.onclick=()=>run('wireless.retry');mac.append(retry);container.append(mac);
     const transferActions=document.createElement('div');transferActions.className='nl-actions-row';
     for(const [label,attribute,action] of [['暂停发送','data-pause-send','files.pause'],['继续上次发送','data-retry-send','files.retry']]){const button=document.createElement('button');button.className='nl-miniaction';button.textContent=label;button.setAttribute(attribute,'');button.hidden=true;button.onclick=()=>run(action);transferActions.append(button);}q('[data-transfers]').parentElement.append(transferActions);

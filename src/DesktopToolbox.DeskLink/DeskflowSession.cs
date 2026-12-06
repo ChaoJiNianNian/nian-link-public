@@ -147,7 +147,11 @@ public sealed class DeskflowSession : IAsyncDisposable
         {
             ThrowIfDisposed();
             if (process is { HasExited: false }) return Snapshot;
-            if (dependencies.HasConflictingCore(null)) throw new InvalidOperationException("Another Deskflow core is running. Exit it normally before starting integrated sharing.");
+            // A previous app instance may have been killed before it could stop its engine;
+            // clear those true orphans so the conflict check only rejects real foreign programs.
+            CleanStaleEngineProcess();
+            DeskflowOwnedProcess.KillOrphanCores();
+            if (dependencies.HasConflictingCore(null)) throw new InvalidOperationException("检测到其他键鼠共享程序正在运行，请先正常退出其他键鼠共享程序，再重新启动共享。");
             profile = await PrepareInsideAsync(ct);
             profileLease = new FileStream(Path.Combine(options.ProfileDirectory, ".session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             try { Update(_ => new DeskLinkState { ProcessState = DeskLinkProcessState.Starting, ConnectionState = DeskLinkConnectionState.Connecting, LocalFingerprint = profile.LocalFingerprint }); }
@@ -183,6 +187,7 @@ public sealed class DeskflowSession : IAsyncDisposable
                 RecordLifecycleNotificationFailure(error);
                 throw;
             }
+            RecordEngineProcess(owned.Id);
             connections = ConnectAsync(owned, running.Token, BeginCoreEpoch());
             _ = WatchProcessAsync(owned);
             return Snapshot;
@@ -237,17 +242,39 @@ public sealed class DeskflowSession : IAsyncDisposable
         try
         {
             native = await RetryAsync(token => dependencies.ConnectNativeAsync(owned.Id, token), ct);
-            native.FocusChanged += (_, focus) =>
+            native.FocusChanged += (sender, focus) =>
             {
-                if (!allowedComputers.Contains(focus.ActiveComputer))
-                { Update(s => s with { LastError = "Native control reported a computer outside this session." }); return; }
-                if (focus.Revision < Snapshot.Revision) return;
-                Update(s => focus.Revision < s.Revision ? s : s with
+                bool CurrentConnectionLocked() => !ct.IsCancellationRequested && running is { IsCancellationRequested: false } &&
+                    ReferenceEquals(sender, Volatile.Read(ref native)) && sender is NativeControlClient { IsDisconnected: false } &&
+                    ReferenceEquals(owned, Volatile.Read(ref process)) && IsPeerProcessLive(owned) &&
+                    state.ProcessState == DeskLinkProcessState.Running;
+                DeskLinkState published;
+                var emitFocus = false;
+                lock (stateLock)
                 {
-                    ActiveComputer = focus.ActiveComputer, Revision = focus.Revision, PreviewInputIsolated = focus.PreviewInputIsolated,
-                    // Focus changes do not disconnect this transport. Only its connection proof expires.
-                    ConnectedComputers = focus.Revision > s.Revision ? [] : s.ConnectedComputers
-                });
+                    if (!CurrentConnectionLocked()) return;
+                    if (!allowedComputers.Contains(focus.ActiveComputer))
+                        published = state = state with { LastError = "Native control reported a computer outside this session.", SessionStateVersion = ++stateVersion };
+                    else
+                    {
+                        if (focus.Revision < state.Revision || focus.Revision == state.Revision && state.ActiveComputer is { } current &&
+                            !string.Equals(current, focus.ActiveComputer, StringComparison.Ordinal)) return;
+                        published = state = state with
+                        {
+                            ActiveComputer = focus.ActiveComputer, Revision = focus.Revision, PreviewInputIsolated = focus.PreviewInputIsolated,
+                            // Focus changes do not disconnect this transport. Only its connection proof expires.
+                            ConnectedComputers = focus.Revision > state.Revision ? [] : state.ConnectedComputers,
+                            SessionStateVersion = ++stateVersion
+                        };
+                        emitFocus = true;
+                    }
+                }
+                StateChanged?.Invoke(this, published);
+                if (!emitFocus) return;
+                // State observers are external code; recheck after their callback
+                // without holding stateLock while publishing another event.
+                lock (stateLock)
+                    if (!CurrentConnectionLocked() || state.Revision != focus.Revision || state.ActiveComputer != focus.ActiveComputer) return;
                 FocusChanged?.Invoke(this, focus);
             };
             native.Disconnected += (sender, error) =>
@@ -464,6 +491,66 @@ public sealed class DeskflowSession : IAsyncDisposable
             return ClearNativeReadFailure(lease, error.Message);
         }
     }
+#if NIAN_EDGE_RESEARCH
+    // Read-only capability bound to the currently owned process, native
+    // connection and lifetime. This does not authorize a device or switch.
+    internal async Task<EdgeCapabilities> GetEdgeCapabilitiesForResearchAsync(CancellationToken ct = default) =>
+        (await CaptureEdgeCapabilitiesForResearchAsync(ct).ConfigureAwait(false)).Capabilities;
+
+    internal async Task<EdgeCapabilityReadEvidence> CaptureEdgeCapabilitiesForResearchAsync(CancellationToken ct = default)
+    {
+        var captured = CurrentNativeLease();
+        if (captured is not { } lease) throw new InvalidOperationException("Native control session is not ready.");
+        long requestEpoch, requestStateVersion;
+        lock (stateLock)
+        {
+            if (!NativeLeaseValidLocked(lease) || !state.NativeControlAvailable)
+                throw new IOException("Native control session is no longer current.");
+            requestEpoch = coreEpoch;
+            requestStateVersion = stateVersion;
+        }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Lifetime.Token);
+        var reply = await lease.Connection.GetEdgeCapabilitiesAsync(linked.Token).ConfigureAwait(false);
+        linked.Token.ThrowIfCancellationRequested();
+        lock (stateLock)
+            if (requestEpoch != coreEpoch || requestStateVersion != stateVersion || !NativeLeaseValidLocked(lease) || !state.NativeControlAvailable)
+                throw new IOException("Native control session changed during capability lookup.");
+        return new EdgeCapabilityReadEvidence(reply, StillCurrent
+#if NIAN_EDGE_SYNTHETIC_FIXTURE
+            , SendSynthetic, FixtureConnectionCurrent
+#endif
+            );
+
+        bool StillCurrent(string host, string peer, long revision, long expectedStateVersion)
+        {
+            lock (stateLock)
+                return requestEpoch == coreEpoch && expectedStateVersion == stateVersion && NativeLeaseValidLocked(lease) &&
+                    state.NativeControlAvailable && state.ActiveComputer == host && state.Revision == revision &&
+                    state.ConnectedComputers.Contains(peer, StringComparer.Ordinal) &&
+                    !Coordination.MultiPeerDisplayIntentGuard.IsInputOnlyState(state);
+        }
+#if NIAN_EDGE_SYNTHETIC_FIXTURE
+        bool FixtureConnectionCurrent()
+        {
+            lock (stateLock) return requestEpoch == coreEpoch && NativeLeaseValidLocked(lease) && state.NativeControlAvailable;
+        }
+        async Task<SyntheticEdgeReply> SendSynthetic(SyntheticEdgeRequest request, CancellationToken token)
+        {
+            lock (stateLock)
+                if (requestEpoch != coreEpoch || !NativeLeaseValidLocked(lease))
+                    throw new IOException("The synthetic fixture connection is no longer current.");
+            using var fixtureLifetime = CancellationTokenSource.CreateLinkedTokenSource(token, lease.Lifetime.Token);
+            var result = await lease.Connection.SendSyntheticFixtureAsync(request.Action, request.OperationId, request.Target,
+                request.Session, request.Ticket, request.From, request.To, fixtureLifetime.Token, request.ExpectedRevision).ConfigureAwait(false);
+            fixtureLifetime.Token.ThrowIfCancellationRequested();
+            lock (stateLock)
+                if (requestEpoch != coreEpoch || !NativeLeaseValidLocked(lease))
+                    throw new IOException("The synthetic fixture connection changed during the request.");
+            return result;
+        }
+#endif
+    }
+#endif
     public async Task<NativeControlReply> SwitchAsync(string target, CancellationToken ct = default)
     {
         DeskflowProfile.ValidateName(target);
@@ -570,8 +657,37 @@ public sealed class DeskflowSession : IAsyncDisposable
         }
         finally { operation.Release(); }
     }
+    private string EnginePidPath => Path.Combine(options.ProfileDirectory, ".engine.pid");
+    private void RecordEngineProcess(int pid)
+    {
+        try { File.WriteAllText(EnginePidPath, pid.ToString()); } catch (Exception) { }
+    }
+    private void ClearEngineRecord()
+    {
+        try { if (File.Exists(EnginePidPath)) File.Delete(EnginePidPath); } catch (Exception) { }
+    }
+    /// <summary>Kills an engine recorded by a previous app instance that died before stopping it.</summary>
+    private void CleanStaleEngineProcess()
+    {
+        try
+        {
+            if (!File.Exists(EnginePidPath)) return;
+            var text = File.ReadAllText(EnginePidPath).Trim();
+            File.Delete(EnginePidPath);
+            if (!int.TryParse(text, out var pid)) return;
+            using var stale = Process.GetProcessById(pid);
+            if (stale.HasExited) return;
+            var path = stale.MainModule?.FileName;
+            if (path is null || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(options.EnginePath), StringComparison.OrdinalIgnoreCase)) return;
+            stale.Kill(entireProcessTree: true);
+            stale.WaitForExit(3000);
+        }
+        catch (ArgumentException) { /* Already exited. */ }
+        catch (Exception) { /* Permission or layout change: the conflict check still guards the start. */ }
+    }
     private async Task ReleaseResourcesAsync()
     {
+        ClearEngineRecord();
         running?.Cancel();
         var errors = new List<Exception>();
         try { await connections; } catch (OperationCanceledException) { } catch (Exception error) { errors.Add(error); }
@@ -586,8 +702,12 @@ public sealed class DeskflowSession : IAsyncDisposable
     public async Task<DeskLinkState> StopAsync(CancellationToken ct = default)
     {
         await operation.WaitAsync(ct);
-        try
-        {
+        try { return await StopInsideAsync(false); }
+        finally { operation.Release(); }
+    }
+
+    private async Task<DeskLinkState> StopInsideAsync(bool requireVerifiedExit)
+    {
             RevokeCoreEpoch();
             Exception? stoppingNotification = null;
             try { Update(s => s with { ProcessState = DeskLinkProcessState.Stopping }); }
@@ -604,6 +724,8 @@ public sealed class DeskflowSession : IAsyncDisposable
                 }
                 if (!process.HasExited) await process.StopAsync(CancellationToken.None);
             }
+            if (requireVerifiedExit && process is { HasExited: false })
+                throw new InvalidOperationException("The owned keyboard process has not exited.");
             try { await ReleaseResourcesAsync(); }
             catch (Exception error)
             {
@@ -617,9 +739,46 @@ public sealed class DeskflowSession : IAsyncDisposable
             }
             Update(s => s with { ProcessState = DeskLinkProcessState.Stopped, ConnectionState = DeskLinkConnectionState.Disconnected, NativeControlAvailable = false, ActiveComputer = null, ConnectedComputers = [], ProcessId = null, PendingPeerFingerprint = null });
             return Snapshot;
+    }
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+    private readonly object stoppedEvidenceAuthority = new();
+    internal sealed class StoppedSessionEvidence
+    {
+        private readonly DeskflowSession owner;
+        private readonly long epoch;
+        private readonly object authority;
+        private StoppedSessionEvidence(DeskflowSession owner, long epoch, object authority) { this.owner = owner; this.epoch = epoch; this.authority = authority; }
+        internal static StoppedSessionEvidence FromStopped(DeskflowSession owner, long epoch, object authority) => new(owner, epoch, authority);
+        internal bool Matches(DeskflowSession candidate, long candidateEpoch, object expectedAuthority) =>
+            ReferenceEquals(owner, candidate) && epoch == candidateEpoch && ReferenceEquals(authority, expectedAuthority);
+    }
+
+    // A snapshot for research, not a capability authorizing cleanup. A caller
+    // must still bind the actual peer owner and exclude starts across its use.
+    internal async Task<StoppedSessionEvidence> StopWithExitEvidenceForResearchAsync(CancellationToken ct = default)
+    {
+        await operation.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            await StopInsideAsync(true);
+            lock (stateLock) return StoppedSessionEvidence.FromStopped(this, coreEpoch, stoppedEvidenceAuthority);
         }
         finally { operation.Release(); }
     }
+
+    internal async Task<bool> IsCurrentStoppedEvidenceForResearchAsync(StoppedSessionEvidence evidence, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        await operation.WaitAsync(ct);
+        try
+        {
+            lock (stateLock) return !disposed && evidence.Matches(this, coreEpoch, stoppedEvidenceAuthority) &&
+                process is null && state.ProcessState == DeskLinkProcessState.Stopped;
+        }
+        finally { operation.Release(); }
+    }
+#endif
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(disposed, this);
     public async ValueTask DisposeAsync() { if (disposed) return; await StopAsync(); disposed = true; }
 }

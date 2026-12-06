@@ -18,8 +18,12 @@ internal static class Program
         try
         {
             StartupOptions = MacStartupOptions.Parse(args);
-#if DISCOVERY_CANDIDATE
+#if NIAN_MAC_PRODUCT
+            StartupOptions = StartupOptions.ResolveMacProductProfile(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+#elif DISCOVERY_CANDIDATE
             StartupOptions = StartupOptions.ResolveDiscoveryTestProfile(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+#elif DISPLAY_LINK_CANDIDATE
+            StartupOptions = StartupOptions.ResolveDisplayLinkCandidateProfile(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
 #elif MULTI_DEVICE_CANDIDATE
             StartupOptions = StartupOptions.ResolveMultiDeviceCandidateProfile(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
 #elif NATIVE_INPUT_CANDIDATE

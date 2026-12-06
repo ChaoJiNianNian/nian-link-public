@@ -11,6 +11,18 @@ public sealed class MultiPeerMonitorGroup
     private MultiPeerMonitorGroup(string monitorId, IDictionary<string, uint> inputs)
     { MonitorId = monitorId; Inputs = new ReadOnlyDictionary<string, uint>(inputs); }
 
+    // Merge first and validate the entire group before any settings are written.
+    internal static IReadOnlyDictionary<string, MultiPeerMonitorSettings> MergeSubset(string host,
+        IReadOnlyDictionary<string, MultiPeerMonitorSettings> current, IReadOnlyDictionary<string, MultiPeerMonitorSettings?> edited)
+    {
+        ArgumentNullException.ThrowIfNull(current); ArgumentNullException.ThrowIfNull(edited);
+        var result = current.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+        foreach (var (name, value) in edited)
+            if (value is null) result.Remove(name); else result[name] = value;
+        if (result.Count != 0) _ = Create(host, result);
+        return new ReadOnlyDictionary<string, MultiPeerMonitorSettings>(result);
+    }
+
     public static MultiPeerMonitorGroup Create(string host, IReadOnlyDictionary<string, MultiPeerMonitorSettings> mappings)
     {
         DeskflowProfile.ValidateName(host);

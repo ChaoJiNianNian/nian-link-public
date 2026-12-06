@@ -51,6 +51,12 @@ public sealed class MultiPeerDisplayCommandGuard
         lock (gate) if (!Valid(request)) throw new InvalidOperationException("显示器切换请求未通过本机检查。");
     }
 
+    internal bool IsAdmittedAndUnexpired(MultiPeerDisplayRequest request)
+    {
+        lock (gate) return active == request.Id && request.Id != Guid.Empty && request.Epoch == Epoch &&
+            request.Revision == lastRevision && request.ExpiresUtc > now();
+    }
+
     private bool Valid(MultiPeerDisplayRequest request)
     {
         var timestamp = now();

@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace DesktopToolbox.Mac.Services;
 
 internal enum MacWirelessCommand { ReadState, ReadKeepState, EnableKeep, DisableKeep }
-internal sealed record MacWirelessCommandResult(int ExitCode, string Output = "", string Error = "", bool TimedOut = false, bool Cancelled = false, bool Unsupported = false, bool AuthorizationPending = false, bool? KeepEnabled = null);
+internal sealed record MacWirelessCommandResult(int ExitCode, string Output = "", string Error = "", bool TimedOut = false, bool Cancelled = false, bool Unsupported = false, bool AuthorizationPending = false, bool? KeepEnabled = null, bool? SmoothKeep = null, bool? SmoothInstalled = null, bool? SmoothLoaded = null, bool? SmoothDisabled = null);
 internal interface IMacWirelessCommandRunner
 {
     Task<MacWirelessCommandResult> RunAsync(MacWirelessCommand command, CancellationToken cancellationToken);
@@ -33,7 +33,6 @@ internal sealed class MacWirelessCommandRunner : IMacWirelessCommandRunner
             var script = command switch
             {
                 MacWirelessCommand.EnableKeep => MacWirelessKeepDefinition.EnableScript,
-                MacWirelessCommand.DisableKeep => MacWirelessKeepDefinition.DisableScript,
                 _ => throw new ArgumentOutOfRangeException(nameof(command))
             };
             start.FileName = "/usr/bin/osascript";

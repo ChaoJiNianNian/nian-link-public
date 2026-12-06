@@ -32,8 +32,18 @@ public partial class MainWindow
         PeerPairingDone.Visibility = PeerPairingAgain.Visibility = When(peerDone);
         PeerPairingStep.Text = peerReview ? "核对主控指纹" : peerDone ? "配对已确认" : "导入主控配对文件";
         PeerPairingGuide.Text = peerReview ? "与主控电脑核对完整指纹，一致后继续。" : peerDone ? "可以开始连接主控。" : "配对文件含凭证，请仅通过私密方式传送。";
-        PeerStartButton.Visibility = When(peer is null);
-        PeerStopButton.Visibility = When(peer is not null);
+        if (peerStore is null)
+            PeerSummaryHostName.Text = "正在读取配对…";
+        else
+        {
+            try { PeerSummaryHostName.Text = peerStore.Get() is { } saved ? DisplayDeviceName(saved.HostName) : "尚未配对主控"; }
+            catch (PairingRecoveryRequiredException) { PeerSummaryHostName.Text = "主控配对待处理"; }
+        }
+        bool retryPeerStop = peerDataRetirement.HasPending || peerUploadRetirement.HasPending ||
+            peer is null && (peerData is not null || peerLiveUpload is not null);
+        PeerStartButton.Visibility = When(peer is null && !retryPeerStop);
+        PeerStopButton.Visibility = When(peer is not null || retryPeerStop);
+        PeerStopButton.Content = PeerSummaryStopButton.Content = retryPeerStop ? "重试停止连接" : "停止连接";
         bool connected = peer is not null && peerKeyboardSnapshot?.ConnectionState == DeskLinkConnectionState.Connected;
         PeerMiniButton.Visibility = PeerSwitchButton.Visibility = PeerReturnButton.Visibility = When(connected);
         PeerConfirmKeyboardButton.Visibility = When(peer is not null && peerKeyboardSnapshot?.PendingPeerFingerprint is not null);

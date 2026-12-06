@@ -13,7 +13,12 @@ public sealed record CollaborationServerOptions
     public int BytesPerSecond { get; init; } = 8 * 1024 * 1024;
     internal string? CertificateFile { get; init; }
     internal Func<CancellationToken, Task<byte[]>>? TokenProvider { get; init; }
+    internal string? AuthenticatedGrantKey { get; init; }
     internal bool EnableExperimentalDisplay { get; init; }
+    internal Coordination.GrantBoundDisplayCandidate? DisplayCandidate { get; init; }
+    internal Coordination.DisplayOfferCandidate? DisplayOfferCandidate { get; init; }
+    internal VerifiedLanBinding? DisplayOfferBinding { get; init; }
+    internal VerifiedLanBinding? DisplayCandidateBinding { get; init; }
     internal MultiDeviceCredentialVault? ReverseShareTestVault { get; init; }
     internal string? ReverseShareTestPeer { get; init; }
 }
@@ -52,6 +57,7 @@ public sealed record PreviewFrame
 /// <summary>Mac polls this status; CaptureRequested is Windows' renewable five-second demand for Mac capture.</summary>
 public sealed record CollaborationStatus(bool CaptureRequested, IReadOnlyList<TransferManifest> PendingTransfers, bool RemoteClipboardEnabled = false)
 {
+    public string? DisplayName { get; init; }
     public int CaptureMaxWidth { get; init; } = 960;
     public int CaptureMaxHeight { get; init; } = 540;
     public int PreviewRefreshSeconds { get; init; } = PreviewCaptureCadence.DefaultRefreshSeconds;
@@ -61,12 +67,24 @@ public sealed record CollaborationStatus(bool CaptureRequested, IReadOnlyList<Tr
     public Guid? CaptureRequestId { get; init; }
     public PreviewSourceStatus? LocalPreviewSourceStatus { get; init; }
     public Coordination.MultiPeerDisplayRequest? DisplayRequest { get; init; }
+    // Candidate handshake data only; absent unless the peer explicitly polls its epoch.
+    public Guid? DisplayOfferChallengeId { get; init; }
+    public Guid? DisplayOfferChallengeEpoch { get; init; }
+    public Guid? DisplayOfferChallengeNonce { get; init; }
     public bool ReverseShareTestSupported { get; init; }
     public ReverseShareRequest? ReverseShareRequest { get; init; }
     public long ReverseShareTestSequence { get; init; }
+    // Product versions exchanged in the status handshake so mismatched installs can warn early.
+    public string? AppVersion { get; init; }
+    public string? PeerAppVersion { get; init; }
 }
 internal sealed record ReverseShareTestCompletion(Guid Authorization, Guid RequestId, byte[] Data);
 internal sealed record DisplayCommandResult(Guid Id, string Status);
+internal sealed record DisplayReceiptQuery(Guid Id);
+#if DISPLAY_LINK_CANDIDATE
+internal sealed record DisplayObservation(Guid SessionId, string ScreenId, Guid CommandId, string LocalMonitorId, string SourceDevice, string TargetDevice);
+internal sealed record DisplayObservationConfirmation(DisplayObservation Observation, string VisibleDevice);
+#endif
 internal sealed record ReceiveCursor(string RelativePath, long Offset, string PrefixSha256);
 internal sealed record ReceiveStatus(string Id, IReadOnlyList<ReceiveCursor> Files, TransferReceipt? Receipt = null);
 internal sealed record FileChunk(byte[] Bytes, string Sha256);

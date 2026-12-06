@@ -68,7 +68,7 @@ class DiscoveryPortablePolicyTests(unittest.TestCase):
         self.assertIn(path, policy.REQUIRED_SOURCE)
         self.assertIn('src/NianLink.MultiDevice.Shared', policy.SOURCE_DIRS)
         build = (SCRIPT.parent / 'build-multidevice-windows-test.ps1').read_text(encoding='utf-8')
-        match = re.search(r'foreach\s*\(\$sourceDir\s+in\s+@\(([^)]*)\)\)', build)
+        match = re.search(r'\$sourceDirs\s*=\s*@\(([^)]*)\)', build)
         self.assertIsNotNone(match)
         listed = re.findall(r"'([^']+)'", match.group(1))
         self.assertEqual(set(policy.SOURCE_DIRS), set(listed))

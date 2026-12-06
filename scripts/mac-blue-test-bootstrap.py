@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import stat
 import subprocess
 import sys
 import uuid
@@ -14,12 +15,22 @@ def _read_regular(path):
         raise ValueError('测试包文件不存在或是链接。')
     return path.read_bytes()
 
+def _create_private_target(target):
+    target.mkdir(mode=0o700, exist_ok=False)
+    info = target.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or not hasattr(os, 'geteuid') or
+            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
+        raise ValueError('独立测试目录的权限或归属不安全。')
+
 def install(package, home, python, run, make_id, engine_exists):
     manifest_path = package / 'package-manifest.json'
     manifest = json.loads(_read_regular(manifest_path).decode('utf-8'))
     if manifest.get('channel') != 'mac-blue-internal-test':
         raise ValueError('测试包标识不正确。')
-    archive = package / 'NianDeskLink-test.zip'
+    archive_name = manifest.get('archiveName', 'NianDeskLink-test.zip')
+    if not isinstance(archive_name, str) or not re.fullmatch(r'NianDeskLink-(?:test|(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-osx-arm64)\.zip', archive_name):
+        raise ValueError('测试包文件名无效。')
+    archive = package / archive_name
     stage = package / 'stage-mac-test.py'
     expected = manifest.get('archiveSha256')
     stage_hash = manifest.get('stageSha256')
@@ -30,7 +41,8 @@ def install(package, home, python, run, make_id, engine_exists):
     app_bytes = _read_regular(archive)
     if hashlib.sha256(app_bytes).hexdigest() != expected:
         raise ValueError('测试包校验失败，请重新传输。')
-    if hashlib.sha256(_read_regular(stage)).hexdigest() != stage_hash:
+    stage_bytes = _read_regular(stage)
+    if hashlib.sha256(stage_bytes).hexdigest() != stage_hash:
         raise ValueError('启动工具校验失败，请重新传输。')
     engines = (home / 'Applications/Deskflow.app/Contents/MacOS/deskflow-core',
                Path('/Applications/Deskflow.app/Contents/MacOS/deskflow-core'))
@@ -45,13 +57,15 @@ def install(package, home, python, run, make_id, engine_exists):
     projects.mkdir(mode=0o700, exist_ok=True)
     label = 'nian-link-test-' + suffix
     target = projects / label
-    base = [python, str(stage), label]
-    run(base + ['prepare-discovery'])
-    if target.is_symlink() or not target.is_dir():
-        raise ValueError('未能创建独立测试目录。')
+    _create_private_target(target)
     # Exclusive creation protects any existing data; the staging helper verifies
     # the copied archive again before it extracts and signs the new app.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+    private_stage = target / 'stage-mac-test.py'
+    fd = os.open(private_stage, flags, 0o600)
+    with os.fdopen(fd, 'wb') as output:
+        output.write(stage_bytes)
+    base = [python, str(private_stage), label]
     fd = os.open(target / 'NianDeskLink-test.zip', flags, 0o600)
     with os.fdopen(fd, 'wb') as output:
         output.write(app_bytes)

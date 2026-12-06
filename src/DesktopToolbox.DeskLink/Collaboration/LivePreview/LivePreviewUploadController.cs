@@ -8,8 +8,11 @@ public sealed class LivePreviewUploadController : IAsyncDisposable
     private readonly HashSet<Guid> attempted = [];
     private CancellationTokenSource? cancellation;
     private Task? running;
+    private Task? cancellationRequested;
+    private bool cancellationFailureReported;
     private Guid? current;
     private bool disposed;
+    internal TimeSpan StopTimeoutForTesting { get; set; } = TimeSpan.FromSeconds(5);
 
     public LivePreviewUploadController(Func<LivePreviewDemand, CancellationToken, Task> upload) =>
         this.upload = upload ?? throw new ArgumentNullException(nameof(upload));
@@ -20,7 +23,7 @@ public sealed class LivePreviewUploadController : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (allowed && demand is not null && demand.StreamId == current) return;
+            if (cancellationRequested is null && allowed && demand is not null && demand.StreamId == current) return;
             await StopInsideAsync();
             if (!allowed || demand is null || demand.StreamId == Guid.Empty || attempted.Count >= 1024 || !attempted.Add(demand.StreamId)) return;
             demand.Options.Validate();
@@ -39,11 +42,19 @@ public sealed class LivePreviewUploadController : IAsyncDisposable
     private async Task StopInsideAsync()
     {
         var owned = cancellation; var task = running;
-        cancellation = null; running = null; current = null;
         if (owned is null) return;
-        owned.Cancel();
-        try { if (task is not null) await task; }
-        finally { owned.Dispose(); }
+        cancellationRequested ??= owned.CancelAsync();
+        try { await cancellationRequested.WaitAsync(StopTimeoutForTesting); }
+        catch when (cancellationRequested.IsFaulted && cancellationFailureReported) { }
+        catch
+        {
+            if (cancellationRequested.IsFaulted) cancellationFailureReported = true;
+            throw;
+        }
+        if (task is not null) await task.WaitAsync(StopTimeoutForTesting);
+        owned.Dispose();
+        cancellation = null; running = null; current = null;
+        cancellationRequested = null; cancellationFailureReported = false;
     }
 
     public async ValueTask DisposeAsync()

@@ -7,6 +7,12 @@ namespace DesktopToolbox.Windows.DeskSwitch;
 // DDC/CI calls are kept in a separate helper process so a display driver cannot hang the workbench.
 public sealed class NativeMonitorControl
 {
+    private readonly Func<IMonitorWriteSnapshot> writeSnapshot;
+
+    public NativeMonitorControl() : this(() => new NativeMonitorWriteSnapshot()) { }
+    internal NativeMonitorControl(Func<IMonitorWriteSnapshot> writeSnapshot) =>
+        this.writeSnapshot = writeSnapshot ?? throw new ArgumentNullException(nameof(writeSnapshot));
+
     public DisplayMonitorInfo[] Enumerate()
     {
         var results = new List<DisplayMonitorInfo>();
@@ -17,12 +23,17 @@ public sealed class NativeMonitorControl
                 results.Add(new(id, name, null, [], false, "当前连接没有提供可控制的物理显示器。"));
                 return true;
             }
-            var readable = GetVCPFeatureAndVCPFeatureReply(handle.Value, 0x60, out _, out var current, out _);
-            var error = readable ? 0 : Marshal.GetLastWin32Error();
+            // Some displays answer the MCCS capabilities request only before/after other DDC reads,
+            // or after the bus settles; try a few orderings before giving up on the option list.
             var inputs = ReadInputs(handle.Value);
-            results.Add(new(id, name, readable ? current : null, inputs, readable,
-                readable ? "已读到当前输入；输入名称以显示器报告为准，切换需单独测试。" :
-                "无法读取输入源，请检查显示器 DDC/CI、视频线与转接器。错误 " + error));
+            var apiSucceeded = GetVCPFeatureAndVCPFeatureReply(handle.Value, 0x60, out _, out var current, out _);
+            var error = apiSucceeded ? 0 : Marshal.GetLastWin32Error();
+            if (inputs.Length == 0)
+            {
+                System.Threading.Thread.Sleep(150);
+                inputs = ReadInputs(handle.Value);
+            }
+            results.Add(MonitorInputCapabilities.FromObservation(id, name, apiSucceeded, current, error, inputs));
             return true;
         });
         return results.ToArray();
@@ -32,28 +43,72 @@ public sealed class NativeMonitorControl
     {
         if (string.IsNullOrWhiteSpace(monitorId) || input is 0 or > 255)
             throw new ArgumentException("请选择显示器和有效输入源。");
-        var found = false;
-        WithMonitors((id, _, handle) =>
+        using var snapshot = writeSnapshot();
+        var matches = 0;
+        IntPtr? selected = null;
+        var unknownForSameDevice = false;
+        snapshot.Visit((id, handle) =>
         {
-            if (!string.Equals(id, monitorId, StringComparison.Ordinal)) return true;
-            found = true;
-            if (!handle.HasValue) throw new InvalidOperationException("此连接不支持物理显示器控制。");
-            if (!SetVCPFeature(handle.Value, 0x60, input))
+            if (!handle.HasValue && string.Equals(DevicePart(id), DevicePart(monitorId), StringComparison.OrdinalIgnoreCase))
+                unknownForSameDevice = true;
+            if (string.Equals(id, monitorId, StringComparison.OrdinalIgnoreCase)) { matches++; selected = handle; }
+            return true;
+        });
+        if (matches != 1 || unknownForSameDevice || !selected.HasValue)
+            throw new InvalidOperationException("显示器未找到、无法控制或身份不唯一，请重新检测并选择。");
+        snapshot.Write(selected.Value, input);
+    }
+
+    private static string DevicePart(string id)
+    {
+        var separator = id.LastIndexOf('|');
+        return separator < 0 ? id : id[..separator];
+    }
+
+    internal interface IMonitorWriteSnapshot : IDisposable
+    {
+        void Visit(Func<string, IntPtr?, bool> visit);
+        void Write(IntPtr handle, uint input);
+    }
+
+    private sealed class NativeMonitorWriteSnapshot : IMonitorWriteSnapshot
+    {
+        private readonly List<PhysicalMonitor[]> handles = [];
+        public void Visit(Func<string, IntPtr?, bool> visit) => WithMonitors((id, _, handle) => visit(id, handle), includeNames: false, retain: handles);
+        public void Write(IntPtr handle, uint input)
+        {
+            if (!SetVCPFeature(handle, 0x60, input))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "显示器未接受切换输入源命令。");
-            return false;
-        }, includeNames: false);
-        if (!found) throw new InvalidOperationException("保存的显示器当前不在此连接上，请重新检测并选择。");
+        }
+        public void Dispose()
+        {
+            foreach (var batch in handles) DestroyPhysicalMonitors((uint)batch.Length, batch);
+            handles.Clear();
+        }
     }
 
     private static MonitorInput[] ReadInputs(IntPtr handle)
     {
-        if (!GetCapabilitiesStringLength(handle, out var size) || size is 0 or > 65536) return [];
-        var text = new StringBuilder((int)size);
-        return CapabilitiesRequestAndCapabilitiesReply(handle, text, size) ? MonitorInputCapabilities.Parse(text.ToString()) : [];
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (!GetCapabilitiesStringLength(handle, out var size) || size is 0 or > 65536)
+            {
+                System.Threading.Thread.Sleep(120);
+                continue;
+            }
+            var text = new StringBuilder((int)size);
+            if (CapabilitiesRequestAndCapabilitiesReply(handle, text, size))
+            {
+                var parsed = MonitorInputCapabilities.Parse(text.ToString());
+                if (parsed.Length > 0) return parsed;
+            }
+            System.Threading.Thread.Sleep(120);
+        }
+        return [];
     }
 
     // null means no physical monitor was obtained; a successful API result may contain handle 0.
-    private static void WithMonitors(Func<string, string, IntPtr?, bool> visit, bool includeNames = true)
+    private static void WithMonitors(Func<string, string, IntPtr?, bool> visit, bool includeNames = true, List<PhysicalMonitor[]>? retain = null)
     {
         Exception? failure = null;
         var stopped = false;
@@ -82,8 +137,10 @@ public sealed class NativeMonitorControl
                     stopped = !keepGoing;
                     return keepGoing;
                 }
+                var retained = false;
                 try
                 {
+                    if (retain is not null) { retain.Add(physical); retained = true; }
                     for (var index = 0; index < physical.Length; index++)
                     {
                         var fallback = string.IsNullOrWhiteSpace(physical[index].Description) ? description : physical[index].Description;
@@ -92,7 +149,7 @@ public sealed class NativeMonitorControl
                         { stopped = true; return false; }
                     }
                 }
-                finally { DestroyPhysicalMonitors(length, physical); }
+                finally { if (!retained) DestroyPhysicalMonitors(length, physical); }
                 return true;
             }
             catch (Exception error) { failure = error; return false; }

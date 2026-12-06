@@ -67,6 +67,41 @@ public sealed class MacDiscoveryUiControllerTests
     }
 
     [Fact]
+    public async Task AutomaticDiscoveryInvalidatedDuringIdentityLookupNeverAdvertises()
+    {
+        var backend = new FakeBackend();
+        await using var ui = new DiscoveryUiController(backend);
+        await ui.RefreshAsync();
+        var policy = new MacAutoDiscoveryPolicy();
+        var generation = policy.Begin();
+        var identity = new TaskCompletionSource<PeerIdentityOffer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = ui.StartAsync(Address, () => identity.Task, (_, _) => Task.FromResult(policy.IsCurrent(generation)));
+        policy.Invalidate();
+        var stopping = ui.StopAsync();
+        identity.SetResult(Offer());
+        await stopping;
+        Assert.False(await started);
+        Assert.Equal(0, backend.StartCount);
+        Assert.False(ui.IsDiscoverable);
+    }
+
+    [Fact]
+    public async Task UserStopDoesNotAllowAutomaticRestartAfterNaturalExpiry()
+    {
+        var backend = new FakeBackend();
+        await using var ui = new DiscoveryUiController(backend);
+        await ui.RefreshAsync();
+        var policy = new MacAutoDiscoveryPolicy();
+        var generation = policy.Begin();
+        Assert.True(await ui.StartAsync(Address, () => Task.FromResult(Offer()), (_, _) => Task.FromResult(policy.IsCurrent(generation))));
+        policy.StopDiscoveryByUser();
+        await ui.StopAsync();
+        Assert.False(policy.CanDiscover);
+        Assert.False(ui.IsDiscoverable);
+        Assert.Equal(1, backend.StartCount);
+    }
+
+    [Fact]
     public async Task LateBackendStartIsDisposedAfterStopAndCannotReactivate()
     {
         var backend = new FakeBackend { DelayStart = true };

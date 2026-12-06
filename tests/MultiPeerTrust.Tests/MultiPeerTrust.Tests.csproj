@@ -7,6 +7,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'"><DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeCapabilityResearch)' == 'true'"><DefineConstants>$(DefineConstants);NIAN_EDGE_RESEARCH</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeQtIntegration)' == 'true'"><DefineConstants>$(DefineConstants);NIAN_EDGE_QT_INTEGRATION</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeSyntheticFixture)' == 'true'"><DefineConstants>$(DefineConstants);NIAN_EDGE_SYNTHETIC_FIXTURE</DefineConstants></PropertyGroup>
+  <ItemGroup Condition="'$(NianEdgeQtIntegration)' == 'true'"><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
   <ItemGroup>
     <Compile Remove="PairingReviewLifecycleTests.cs" />
     <Compile Remove="FenceServerSkeletonTests.cs" Condition="'$(NianFenceResearchIsolatedTest)' != 'true'" />

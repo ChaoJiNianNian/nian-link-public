@@ -6,6 +6,9 @@ using NianLink.MultiDevice;
 #endif
 using DesktopToolbox.DeskLink.Collaboration;
 using Nian.Input.Security;
+#if FILELESS_PAIRING_CANDIDATE
+using NianLink.MacDiscoveryCandidate;
+#endif
 
 namespace DesktopToolbox.Mac.Services;
 
@@ -140,7 +143,68 @@ public sealed class MacMultiPeerClient : IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    internal async Task<MultiPeerInvitation?> GetPairingForRemovalAsync(CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if ((await store.GetPairingRecoveryStatusAsync(ct)).Phase != PairingRecoveryPhase.None)
+                throw new InvalidOperationException("本机有未完成的配对，请先查看未完成的配对。");
+            return store.Get();
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<bool> RemovePairingAsync(MultiPeerInvitation reviewed, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(reviewed);
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (keyboard is not null || data is not null)
+                throw new InvalidOperationException("请先停止当前连接。");
+#if MULTI_DEVICE_CANDIDATE || NIAN_PREVIEW_TEST_HOOKS
+            if (guardedKeyboard is not null || PreviewControlUnresolved || PreviewControlUnconfirmed)
+                throw new InvalidOperationException("键鼠归还尚未确认，请先检查连接状态。");
+#endif
+            lock (collaborationGate)
+                if (stopRequested) throw new InvalidOperationException("连接停止尚未完成，请稍后重试。");
+            if (store.Get() != reviewed) return false;
+            if ((await store.GetPairingRecoveryStatusAsync(ct)).Phase != PairingRecoveryPhase.None)
+                throw new InvalidOperationException("本机有未完成的配对，请先查看未完成的配对。");
+            using var keyboardLease = PeerKeyboardTrustArchive.AcquireAndArchive(Path.Combine(root, "keyboard"));
+            if (!await store.RemoveConfirmedAsync(reviewed, ct)) return false;
+            onboarding = new(store, DeviceName);
+            lock (collaborationGate)
+            {
+                collaborationPairing = null;
+                collaborationSuspended = true;
+                ++collaborationGeneration;
+            }
+            return true;
+        }
+        finally { gate.Release(); }
+    }
+
 #if FILELESS_PAIRING_CANDIDATE
+    internal async Task<MacAutoPairingState> GetAutoPairingStateAsync(CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var phase = (await store.GetPairingRecoveryStatusAsync(ct)).Phase;
+            if (phase != PairingRecoveryPhase.None) return MacAutoDiscoveryPolicy.ClassifyPairing(phase, false);
+            try { return MacAutoDiscoveryPolicy.ClassifyPairing(phase, store.Get() is not null); }
+            catch (PairingRecoveryRequiredException) { return MacAutoPairingState.RecoveryRequired; }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException)
+            { return MacAutoPairingState.EvidenceProblem; }
+        }
+        finally { gate.Release(); }
+    }
+
     private async Task RequireSettledPairingInsideAsync(CancellationToken ct)
     {
         if ((await store.GetPairingRecoveryStatusAsync(ct)).Phase != PairingRecoveryPhase.None)

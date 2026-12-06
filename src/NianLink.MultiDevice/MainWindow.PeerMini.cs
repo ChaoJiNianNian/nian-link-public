@@ -17,7 +17,7 @@ public partial class MainWindow
 
     private async void OpenPeerMini_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
-        if (peerMiniWindow is { } existing) { await existing.ShowMiniAsync(); return; }
+        if (peerMiniWindow is { } existing) { await existing.ShowMiniAsync(); if (existing.IsVisible) DismissMainForMini(); return; }
         var current = peer ?? throw new InvalidOperationException("请先开始连接主控。");
         var invitation = peerStore?.Get() ?? throw new InvalidOperationException("请先确认主控配对。");
         if (peerData is null) throw new InvalidOperationException("文件与画面连接尚未准备好。");
@@ -25,7 +25,7 @@ public partial class MainWindow
         var state = await current.GetStateAsync();
         if (state.ProcessState != DeskLinkProcessState.Running) throw new InvalidOperationException("请先开始连接主控。");
         peerEngineProcessId = state.ProcessId;
-        var service = new PeerMiniService(invitation.PeerName, invitation.HostName, new PeerMiniBackend(this, invitation));
+        var service = new PeerMiniService(invitation.PeerName, invitation.HostName, new PeerMiniBackend(this, invitation), DisplayDeviceName);
         MiniCollaborationWindow? window = null;
         try
         {
@@ -34,13 +34,15 @@ public partial class MainWindow
             window = new MiniCollaborationWindow(service, new JsonFileStore(new AppPaths(miniRoot)),
                 error => Dispatcher.BeginInvoke(() => ShowFailure(error, "互联小窗")),
                 Path.Combine(miniRoot, "webview"));
-            window.ConnectionSettingsRequested += () => { Show(); WindowState = WindowState.Normal; Activate(); };
+            window.ConnectionSettingsRequested += ShowMainWindow;
             await window.StartAsync();
             peerMiniService = service; peerMiniWindow = window;
             await window.ShowMiniAsync();
+            if (window.IsVisible) DismissMainForMini();
         }
         catch
         {
+            if (ReferenceEquals(peerMiniWindow, window)) { peerMiniWindow = null; peerMiniService = null; }
             if (window is not null) await window.StopAsync();
             await service.DisposeAsync();
             throw;
@@ -137,13 +139,17 @@ public partial class MainWindow
         public async Task StopAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); Approved();
-            if (owner.peer is { } current) owner.StopPeerControl(current);
-            if (owner.peerMiniWindow is { } mini)
+            owner.autoPeerConnection.StoppedByUser();
+            await owner.peerConnectionLifecycle.StopAsync(async () =>
             {
-                try { await mini.ClosePreviewForDeviceChangeAsync(); }
-                catch (InvalidOperationException) when (owner.PeerControlUnresolved) { }
-            }
-            await owner.StopPeerInsideAsync();
+                if (owner.peer is { } current) owner.StopPeerControl(current);
+                if (owner.peerMiniWindow is { } mini)
+                {
+                    try { await mini.ClosePreviewForDeviceChangeAsync(); }
+                    catch (InvalidOperationException) when (owner.PeerControlUnresolved) { }
+                }
+                await owner.StopPeerInsideAsync();
+            });
         }
         public Task SetPreviewEnabledAsync(bool enabled, CancellationToken token) { Approved(); return owner.SetPeerViewPreviewAsync(enabled, token); }
         public Task SetPreviewRefreshSecondsAsync(int seconds, CancellationToken token) { Approved(); return owner.SetPeerRefreshAsync(seconds, token); }

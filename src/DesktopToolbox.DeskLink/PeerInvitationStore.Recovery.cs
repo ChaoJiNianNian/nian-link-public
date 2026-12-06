@@ -30,6 +30,14 @@ public sealed partial class PeerInvitationStore
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            var pending = await ReadPendingAsync(ct).ConfigureAwait(false);
+            if (pending is not null)
+            {
+                await RejectResearchHistoryIdentityLockedAsync(pending.Identity, null, ct).ConfigureAwait(false);
+                await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+            }
+#endif
             var status = await InspectPairingRecoveryLockedAsync(ct).ConfigureAwait(false);
             if (!reviewed.Matches(status)) return false;
             ct.ThrowIfCancellationRequested();

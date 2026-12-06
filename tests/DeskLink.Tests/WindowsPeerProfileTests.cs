@@ -32,6 +32,7 @@ public sealed class WindowsPeerProfileTests
     public void RejectsInvalidKeyboardPort(int port) =>
         Assert.Throws<ArgumentException>(() => (Invitation() with { KeyboardPort = port }).Validate());
 
+
     private static MultiPeerInvitation Invitation() => new()
     {
         Host = "127.0.0.1", Port = 24801, KeyboardPort = 24800, HostName = "Win-PC", PeerName = "Win-Two",

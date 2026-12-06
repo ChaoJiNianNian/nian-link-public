@@ -79,14 +79,14 @@ class BlueDeliveryTests(unittest.TestCase):
         deskflow.parent.mkdir(parents=True); deskflow.write_bytes(b'synthetic engine')
         return package, home, archive
 
-    def test_stage_uses_fresh_private_profile_and_unique_launcher(self):
+    @patch.object(bootstrap, '_create_private_target', side_effect=lambda path: path.mkdir())
+    def test_stage_uses_fresh_private_profile_and_unique_launcher(self, _mkdir):
         with tempfile.TemporaryDirectory() as d:
             package, home, archive = self.fixture(Path(d)); calls = []
             label = 'nian-link-test-' + 'a' * 32
             target = home / 'Projects' / label
             def run(args):
                 calls.append(args)
-                if args[3] == 'prepare-discovery': target.mkdir(mode=0o700)
                 if args[3] == 'create-discovery-profile': (target / 'profile').mkdir()
                 if args[3] == 'create-blue-fileless-launcher':
                     (target / 'launch-fileless-helper.py').write_bytes((package / 'stage-mac-test.py').read_bytes())
@@ -95,11 +95,47 @@ class BlueDeliveryTests(unittest.TestCase):
                                        lambda _: True)
             self.assertEqual(label, result['label'])
             self.assertEqual(archive.read_bytes(), (target / 'NianDeskLink-test.zip').read_bytes())
-            self.assertEqual(['prepare-discovery', 'extract', 'create-discovery-profile', 'create-blue-fileless-launcher'],
+            self.assertEqual(['extract', 'create-discovery-profile', 'create-blue-fileless-launcher'],
                              [args[3] for args in calls])
-            self.assertEqual('--fileless-test', calls[1][-1])
+            self.assertEqual('--fileless-test', calls[0][-1])
             self.assertTrue((target / 'profile').is_dir())
             self.assertEqual(str(target / 'launch-fileless-helper.py'), result['helper'])
+
+    @patch.object(bootstrap, '_create_private_target', side_effect=lambda path: path.mkdir())
+    def test_versioned_export_archive_is_accepted_and_traversal_rejected(self, _mkdir):
+        with tempfile.TemporaryDirectory() as d:
+            package, home, archive = self.fixture(Path(d))
+            versioned = package / 'NianDeskLink-0.1.5-osx-arm64.zip'
+            archive.rename(versioned)
+            manifest_path = package / 'package-manifest.json'
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            manifest['archiveName'] = versioned.name
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            def run(args):
+                target = home / 'Projects' / ('nian-link-test-' + 'a' * 32)
+                if args[3] == 'create-discovery-profile': (target / 'profile').mkdir()
+                if args[3] == 'create-blue-fileless-launcher':
+                    (target / 'launch-fileless-helper.py').write_bytes((package / 'stage-mac-test.py').read_bytes())
+            result = bootstrap.install(package, home, '/usr/bin/python3', run, lambda: 'a' * 32, lambda _: True)
+            self.assertEqual(versioned.read_bytes(), (Path(result['target']) / 'NianDeskLink-test.zip').read_bytes())
+            manifest['archiveName'] = '../outside.zip'
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '文件名'):
+                bootstrap.install(package, home, '/usr/bin/python3', run, lambda: 'b' * 32, lambda _: True)
+
+    @patch.object(bootstrap, '_create_private_target', side_effect=lambda path: path.mkdir())
+    def test_staging_executes_verified_private_copy_when_original_changes(self, _mkdir):
+        with tempfile.TemporaryDirectory() as d:
+            package, home, _ = self.fixture(Path(d))
+            original = (package / 'stage-mac-test.py').read_bytes()
+            def run(args):
+                self.assertEqual(original, Path(args[1]).read_bytes())
+                (package / 'stage-mac-test.py').write_bytes(b'changed after verification')
+                target = home / 'Projects' / ('nian-link-test-' + 'c' * 32)
+                if args[3] == 'create-discovery-profile': (target / 'profile').mkdir()
+                if args[3] == 'create-blue-fileless-launcher':
+                    (target / 'launch-fileless-helper.py').write_bytes(Path(args[1]).read_bytes())
+            bootstrap.install(package, home, '/usr/bin/python3', run, lambda: 'c' * 32, lambda _: True)
 
     def test_tampered_archive_or_missing_deskflow_creates_no_test_directory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -124,7 +160,8 @@ class BlueDeliveryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError): bootstrap.verify_runtime(system, machine, version, lambda _: True)
         with self.assertRaises(RuntimeError): bootstrap.verify_runtime('darwin', 'arm64', '14.0', lambda _: False)
 
-    def test_existing_target_or_tampered_target_helper_is_never_launched(self):
+    @patch.object(bootstrap, '_create_private_target', side_effect=lambda path: path.mkdir())
+    def test_existing_target_or_tampered_target_helper_is_never_launched(self, _mkdir):
         with tempfile.TemporaryDirectory() as d:
             package, home, archive = self.fixture(Path(d)); calls = []
             target = home / 'Projects' / ('nian-link-test-' + 'c' * 32)
@@ -135,13 +172,12 @@ class BlueDeliveryTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 bootstrap.install(package, home, '/usr/bin/python3', reject_existing, lambda: 'c' * 32, lambda _: True)
             self.assertEqual(b'do not replace', marker.read_bytes())
-            self.assertEqual(['prepare-discovery'], [args[3] for args in calls])
+            self.assertEqual([], calls)
         with tempfile.TemporaryDirectory() as d:
             package, home, archive = self.fixture(Path(d)); calls = []
             target = home / 'Projects' / ('nian-link-test-' + 'd' * 32)
             def changed_helper(args):
                 calls.append(args)
-                if args[3] == 'prepare-discovery': target.mkdir(mode=0o700)
                 if args[3] == 'create-discovery-profile': (target / 'profile').mkdir()
                 if args[3] == 'create-blue-fileless-launcher': (target / 'launch-fileless-helper.py').write_bytes(b'tampered')
             with self.assertRaisesRegex(ValueError, '启动工具'):

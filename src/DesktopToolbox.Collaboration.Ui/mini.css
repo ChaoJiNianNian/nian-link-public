@@ -59,9 +59,10 @@
     #nian-link-mini .nl-framebadge { position:absolute; bottom:7px; left:8px; color:#fff; font-size:11px; padding:2px 6px; border-radius:5px; background:#182743a6; }
     #nian-link-mini .nl-expandmark { position:absolute; bottom:7px; right:7px; display:grid; place-items:center; width:23px; height:23px; background:#182743a6; color:#fff; border-radius:6px; }
     #nian-link-mini .nl-expandmark svg { width:13px; height:13px; }
-    #nian-link-mini .nl-switches { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:5px; }
-    #nian-link-mini .nl-switchbutton { display:flex; justify-content:center; align-items:center; gap:7px; min-height:44px; border:1px solid var(--nl-line); border-radius:12px; background:var(--nl-surface); font-size:13px; font-weight:500; }
+    #nian-link-mini .nl-switches { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:5px; }
+    #nian-link-mini .nl-switchbutton { display:flex; justify-content:center; align-items:center; gap:7px; min-width:0; min-height:44px; padding:0 8px; border:1px solid var(--nl-line); border-radius:12px; background:var(--nl-surface); font-size:13px; font-weight:500; }
     #nian-link-mini .nl-switchbutton svg { width:16px; height:16px; flex-shrink:0; }
+    #nian-link-mini .nl-switchbutton span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     #nian-link-mini .nl-switchbutton[aria-pressed="true"] { background:var(--nl-button); color:var(--nl-button-text); border-color:transparent; box-shadow:0 3px 9px light-dark(#3979ec24,#080d1d15); }
     #nian-link-mini .nl-receive-alert:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; margin-top:12px; border:1px solid var(--nl-line); border-radius:10px; background:var(--nl-soft); color:var(--nl-text); font-size:11px; }
     #nian-link-mini .nl-receive-alert button { flex-shrink:0; }
@@ -155,6 +156,34 @@ body {padding:12px;box-sizing:border-box;}
 #nian-link-mini .nl-device-choice{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-size:12px;color:var(--nl-muted)}
 #nian-link-mini .nl-device-choice select{min-width:0;flex:1;border:1px solid var(--nl-line);border-radius:10px;background:var(--nl-surface);color:var(--nl-text);padding:8px 10px}
 
+/* Older WebView2 engines do not understand light-dark(). Keep controls readable. */
+@supports not (color: light-dark(white, black)) {
+  #nian-link-mini {
+    --nl-text:#233247; --nl-muted:#586b83; --nl-glass:#eaf0f8; --nl-surface:#f7f9fd;
+    --nl-soft:#dde7f4; --nl-line:#c8d5e6; --nl-blue:#2467df; --nl-button:#3979ec;
+    --nl-button-text:#fff; --nl-green:#22845d; --nl-shadow:#35527b30;
+  }
+  #nian-link-mini .nl-window { border:1px solid #ffffffc9; box-shadow:0 22px 55px var(--nl-shadow); }
+  #nian-link-mini .nl-toggle { background:#b3bfd0; }
+  #nian-link-mini .nl-toggle:checked { background:#84acf9; }
+  #nian-link-mini .nl-preview-wrap { border:1px solid #b7c9de; }
+  #nian-link-mini .nl-transfertrack { background:#cad6e5; }
+  #nian-link-mini .nl-capsule { border:1px solid #ffffffdd; box-shadow:0 13px 28px var(--nl-shadow); }
+  @media (prefers-color-scheme: dark) {
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) {
+      --nl-text:#edf3fc; --nl-muted:#a6b5ca; --nl-glass:#253044; --nl-surface:#303e55;
+      --nl-soft:#1e2a3e; --nl-line:#46536a; --nl-blue:#98baff; --nl-button:#a7c4ff;
+      --nl-button-text:#142b50; --nl-green:#8dd5b4; --nl-shadow:#080d1d6e;
+    }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-window { border-color:#ffffff2e; }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-toggle { background:#5b6679; }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-toggle:checked { background:#7ea3e6; }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-preview-wrap { border-color:#ffffff1f; }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-transfertrack { background:#53637e; }
+    #nian-link-mini:not([data-mac-candidate-blue="true"]) .nl-capsule { border-color:#ffffff30; }
+  }
+}
+
 /* The clear-blue treatment is restricted to the Mac multi-device candidate. */
 #nian-link-mini[data-mac-candidate-blue="true"] {
   color-scheme:light;
@@ -170,3 +199,28 @@ body {padding:12px;box-sizing:border-box;}
 #nian-link-mini[data-mac-candidate-blue="true"] .nl-switchbutton,
 #nian-link-mini[data-mac-candidate-blue="true"] .nl-details { border-radius:10px; }
 #nian-link-mini[data-mac-candidate-blue="true"] .nl-switchbutton[aria-pressed="true"] { background:var(--nl-button); color:var(--nl-button-text); }
+
+/* ---- Mini window refresh: quieter, one fact per line, easier targets ---- */
+#nian-link-mini .nl-window { padding:14px; border-radius:18px; }
+#nian-link-mini .nl-head { margin-bottom:10px; gap:6px; }
+#nian-link-mini .nl-name { font-size:14px; }
+#nian-link-mini .nl-sub { font-size:11px; gap:4px; }
+#nian-link-mini .nl-labeled { width:auto; height:30px; padding:0 9px 0 7px; display:flex; align-items:center; gap:5px;
+  border:1px solid transparent; background:var(--nl-surface); border-radius:9px; font-size:11px; color:var(--nl-muted); }
+#nian-link-mini .nl-labeled svg { width:15px; height:15px; }
+#nian-link-mini .nl-labeled:hover { background:var(--nl-soft); }
+#nian-link-mini .nl-labeled[aria-pressed="true"] { background:var(--nl-soft); color:var(--nl-blue); }
+#nian-link-mini .nl-livebar { margin-bottom:8px; }
+#nian-link-mini .nl-live-title { font-size:12px; }
+#nian-link-mini .nl-live-state { margin-left:2px; padding:1px 7px; border-radius:7px; background:var(--nl-soft); color:var(--nl-muted); font-size:10px; font-weight:500; }
+#nian-link-mini .nl-sourcebar, #nian-link-mini .nl-framebadge { display:none !important; }
+#nian-link-mini .nl-preview-wrap { margin-bottom:10px; border-radius:12px; }
+#nian-link-mini .nl-preview-foot { display:flex; justify-content:space-between; align-items:center; padding:6px 9px; color:var(--nl-muted); font-size:11px; background:var(--nl-surface); }
+#nian-link-mini .nl-screen-status { color:var(--nl-muted); font-size:12px; }
+#nian-link-mini .nl-switches { margin-top:2px; gap:8px; }
+#nian-link-mini .nl-switchbutton { min-height:42px; font-size:13px; }
+#nian-link-mini .nl-tools { margin-top:10px; padding-top:10px; }
+#nian-link-mini .nl-tool { min-height:48px; }
+#nian-link-mini .nl-footer { margin-top:8px; }
+#nian-link-mini .nl-details { border-radius:12px; }
+#nian-link-mini .nl-capsule { border-radius:16px; }

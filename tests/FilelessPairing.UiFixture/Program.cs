@@ -6,6 +6,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DesktopToolbox.DeskLink;
+using DesktopToolbox.DeskLink.Collaboration;
+using DesktopToolbox.DeskLink.Collaboration.LivePreview;
 using NianLink.MultiDevice;
 using NianLink.CandidateDiscovery;
 using System.Runtime.CompilerServices;
@@ -16,7 +18,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]) ||
-            args.Length == 2 && args[1] is not ("--invalid-promotion" or "--delivery-drain" or "--aborted-cleanup" or "--completed-awaiting-host" or "--pairing-status" or "--pairing-diagnostics" or "--no-pairing-diagnostics"))
+            args.Length == 2 && args[1] is not ("--invalid-promotion" or "--delivery-drain" or "--aborted-cleanup" or "--completed-awaiting-host" or "--pairing-status" or "--pairing-diagnostics" or "--no-pairing-diagnostics" or "--revoked-cleanup-scan" or "--recovery-guidance-headless" or "--peer-data-pending-headless" or "--peer-display-stop-headless" or "--peer-upload-pending-headless" or "--peer-research-absent-headless"))
             throw new ArgumentException("An absolute result path is required.");
         var output = args[0];
         var profile = Path.Combine(Path.GetDirectoryName(output)!, "fileless-ui-" + Guid.NewGuid().ToString("N"));
@@ -36,6 +38,199 @@ internal static class Program
         var app = new Application();
         var window = new MainWindow(profile, Path.Combine(profile, "no-engine.exe"))
         { ShowInTaskbar = false, Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual };
+        if (args.Length == 2 && args[1] == "--peer-research-absent-headless")
+        {
+            if (typeof(MainWindow).GetMethod("RemovePeerUnfinishedPairingForResearchAsync", BindingFlags.Instance | BindingFlags.NonPublic) is not null)
+                throw new InvalidOperationException("The default UI unexpectedly contains the isolated research action.");
+            File.WriteAllText(output, "default UI excludes the isolated peer revocation action");
+            return;
+        }
+        if (args.Length == 2 && args[1] == "--peer-upload-pending-headless")
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(MainWindow);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var upload = new LivePreviewUploadController(async (_, token) =>
+            {
+                using var registration = token.Register(() => throw new InvalidOperationException("synthetic cancellation failure"));
+                started.SetResult(); await finish.Task;
+            });
+            upload.ObserveAsync(new(Guid.NewGuid(), new()), true).GetAwaiter().GetResult();
+            if (!started.Task.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Synthetic upload did not start.");
+            type.GetField("peerLiveUpload", flags)!.SetValue(window, upload);
+            type.GetField("peerShareEnabled", flags)!.SetValue(window, true);
+            type.GetField("peerViewEnabled", flags)!.SetValue(window, true);
+            var bundle = new DeskLinkPairingBundle { Host = "127.0.0.1", CertificateSha256 = new string('A', 64),
+                Token = Convert.ToBase64String(new byte[32]), WindowsName = "Host", MacName = "Peer" };
+            var data = new CollaborationClient(bundle, true);
+            type.GetField("peerData", flags)!.SetValue(window, data);
+            var epoch = (long)type.GetField("previewEpoch", flags)!.GetValue(window)!;
+            var captureGate = type.GetMethod("PeerPreviewCaptureStillCurrent", flags)!;
+            if (!(bool)captureGate.Invoke(window, [data, epoch, true])!) throw new InvalidOperationException("The initial capture should be allowed.");
+            var share = (CheckBox)type.GetField("PeerSharePreview", flags)!.GetValue(window)!;
+            var view = (CheckBox)type.GetField("PeerViewPreview", flags)!.GetValue(window)!;
+            share.IsChecked = view.IsChecked = true;
+            var retire = type.GetMethod("StopPeerPreviewAsync", flags)!;
+            try
+            {
+                try { ((Task)retire.Invoke(window, null)!).GetAwaiter().GetResult(); throw new InvalidOperationException("Synthetic cancellation did not fail."); }
+                catch (AggregateException) { }
+                if ((bool)type.GetField("peerShareEnabled", flags)!.GetValue(window)! ||
+                    (bool)type.GetField("peerViewEnabled", flags)!.GetValue(window)! || share.IsChecked != false || view.IsChecked != false)
+                    throw new InvalidOperationException("Preview authorization remained enabled after stopping failed.");
+                if ((bool)captureGate.Invoke(window, [data, epoch, true])!) throw new InvalidOperationException("A late capture remained publishable.");
+                var retirement = type.GetField("peerUploadRetirement", flags)!.GetValue(window)!;
+                if (!ReferenceEquals(retirement.GetType().GetProperty("Pending", flags)!.GetValue(retirement), upload))
+                    throw new InvalidOperationException("The running upload was lost.");
+                type.GetMethod("RefreshPairingGuide", flags)!.Invoke(window, null);
+                var startButton = (Button)type.GetField("PeerStartButton", flags)!.GetValue(window)!;
+                var stopButton = (Button)type.GetField("PeerStopButton", flags)!.GetValue(window)!;
+                if (startButton.Visibility != Visibility.Collapsed || stopButton.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("Upload stop retry is unavailable.");
+                var retry = (Task)retire.Invoke(window, null)!;
+                if (retry.IsCompleted) throw new InvalidOperationException("A still-running upload was reported stopped.");
+                finish.SetResult(); retry.GetAwaiter().GetResult();
+                type.GetField("peerData", flags)!.SetValue(window, null);
+                data.DisposeAsync().GetAwaiter().GetResult();
+                type.GetMethod("RefreshPairingGuide", flags)!.Invoke(window, null);
+                if (startButton.Visibility != Visibility.Visible || stopButton.Visibility != Visibility.Collapsed)
+                    throw new InvalidOperationException("Upload controls did not recover after retry.");
+                File.WriteAllText(output, "a failed upload cancellation retains the task until retry completes");
+            }
+            finally { finish.TrySetResult(); }
+            return;
+        }
+        if (args.Length == 2 && args[1] == "--peer-data-pending-headless")
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(MainWindow);
+            var retirement = type.GetField("peerDataRetirement", flags)!.GetValue(window)!;
+            var pending = retirement.GetType().GetField("pending", flags)!;
+            var retire = retirement.GetType().GetMethod("RetireAsync", flags)!;
+            var bundle = new DeskLinkPairingBundle { Host = "127.0.0.1", CertificateSha256 = new string('A', 64),
+                Token = Convert.ToBase64String(new byte[32]), WindowsName = "Host", MacName = "Peer" };
+            var client = new CollaborationClient(bundle, true);
+            var simulatedFailure = (Task)retire.Invoke(retirement,
+                [new Func<CollaborationClient?>(() => client), new Func<CollaborationClient, Task>(_ => Task.FromException(new TimeoutException("synthetic drain timeout")))])!;
+            try { simulatedFailure.GetAwaiter().GetResult(); throw new InvalidOperationException("The simulated drain did not fail."); }
+            catch (TimeoutException) { }
+            var start = type.GetMethod("StartPeerCoreAsync", flags)!;
+            var refresh = type.GetMethod("RefreshPairingGuide", flags)!;
+            var startButton = (Button)type.GetField("PeerStartButton", flags)!.GetValue(window)!;
+            var stopButton = (Button)type.GetField("PeerStopButton", flags)!.GetValue(window)!;
+            var summaryStop = (Button)type.GetField("PeerSummaryStopButton", flags)!.GetValue(window)!;
+            try
+            {
+                refresh.Invoke(window, null);
+                if (startButton.Visibility != Visibility.Collapsed || stopButton.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("The pending cleanup retry is not available in the UI.");
+                if (!Equals(stopButton.Content, "重试停止连接") || !Equals(summaryStop.Content, "重试停止连接") ||
+                    System.Windows.Data.BindingOperations.GetBinding(summaryStop, UIElement.VisibilityProperty)?.ElementName != "PeerStopButton")
+                    throw new InvalidOperationException("The summary does not expose the same retry control.");
+                var task = (Task<bool>)start.Invoke(window, [new Func<bool>(() => true)])!;
+                try { task.GetAwaiter().GetResult(); throw new InvalidOperationException("Pending data unexpectedly allowed a new connection."); }
+                catch (InvalidOperationException error) when (error.Message.Contains("仍在关闭", StringComparison.Ordinal)) { }
+                if (!ReferenceEquals(pending.GetValue(retirement), client)) throw new InvalidOperationException("Pending client was lost.");
+                File.WriteAllText(output, "pending peer data blocks a new connection and remains available for retry");
+            }
+            finally
+            {
+                var retry = (Task)retire.Invoke(retirement,
+                    [new Func<CollaborationClient?>(() => null), new Func<CollaborationClient, Task>(value => value.DisposeAsync().AsTask())])!;
+                retry.GetAwaiter().GetResult();
+                if (pending.GetValue(retirement) is not null) throw new InvalidOperationException("Successful retry retained the client.");
+                refresh.Invoke(window, null);
+                if (startButton.Visibility != Visibility.Visible || stopButton.Visibility != Visibility.Collapsed)
+                    throw new InvalidOperationException("The connection controls did not recover after retry.");
+            }
+            return;
+        }
+        if (args.Length == 2 && args[1] == "--peer-display-stop-headless")
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(MainWindow);
+            var retirement = type.GetField("peerDisplaySetupRetirement", flags)?.GetValue(window)
+                ?? throw new InvalidOperationException("Display candidate fixture is required.");
+            var dataField = type.GetField("peerData", flags)!;
+            var bundle = new DeskLinkPairingBundle { Host = "127.0.0.1", CertificateSha256 = new string('A', 64),
+                Token = Convert.ToBase64String(new byte[32]), WindowsName = "Host", MacName = "Peer" };
+            var client = new CollaborationClient(bundle, true);
+            dataField.SetValue(window, client);
+            var firstStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var calls = 0;
+            Func<Task<bool>> stop = () => ++calls == 1 ? firstStop.Task : Task.FromResult(true);
+            if (!(bool)retirement.GetType().GetMethod("TryStart", flags)!.Invoke(retirement, [stop])!)
+                throw new InvalidOperationException("Synthetic display stop did not start.");
+            var close = type.GetMethod("ClosePeerDataAsync", flags)!;
+            var first = (Task)close.Invoke(window, null)!;
+            firstStop.SetResult(false);
+            try { first.GetAwaiter().GetResult(); throw new InvalidOperationException("Unconfirmed display stop was accepted."); }
+            catch (InvalidOperationException error) when (error.Message.Contains("尚未确认停止", StringComparison.Ordinal)) { }
+            if (!ReferenceEquals(dataField.GetValue(window), client)) throw new InvalidOperationException("Peer data was lost after unconfirmed stop.");
+            type.GetMethod("RefreshPairingGuide", flags)!.Invoke(window, null);
+            var stopButton = (Button)type.GetField("PeerStopButton", flags)!.GetValue(window)!;
+            if (stopButton.Visibility != Visibility.Visible) throw new InvalidOperationException("Display stop retry is unavailable.");
+            ((Task)close.Invoke(window, null)!).GetAwaiter().GetResult();
+            if (dataField.GetValue(window) is not null) throw new InvalidOperationException("Peer data remained after confirmed stop.");
+            File.WriteAllText(output, "unconfirmed display stop retains peer data until a successful retry");
+            return;
+        }
+        if (args.Length == 2 && args[1] == "--recovery-guidance-headless")
+        {
+            var method = typeof(MainWindow).GetMethod("RecoveryMessage", BindingFlags.Static | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("Recovery message is missing.");
+            string Message(PairingRecoveryPhase phase) => (string)method.Invoke(null, [phase])!;
+            foreach (var recoveryPhase in new[] { PairingRecoveryPhase.AwaitingPeer, PairingRecoveryPhase.CommittedAwaitingPeer, PairingRecoveryPhase.CompletedAwaitingHost })
+            {
+                var message = Message(recoveryPhase);
+                if (!message.Contains("允许被发现 30 秒", StringComparison.Ordinal) ||
+                    !message.Contains("主控", StringComparison.Ordinal) || !message.Contains("核对", StringComparison.Ordinal) ||
+                    message.Contains("恢复开放后", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Recovery does not explain the available confirmed-discovery path: " + recoveryPhase);
+            }
+            if (!Message(PairingRecoveryPhase.CompletedAwaitingHost).Contains("保留", StringComparison.Ordinal))
+                throw new InvalidOperationException("Removed-host case must preserve the evidence.");
+            if (!Message(PairingRecoveryPhase.EvidenceProblem).Contains("保留", StringComparison.Ordinal))
+                throw new InvalidOperationException("Invalid evidence must remain preserved.");
+            File.WriteAllText(output, "recovery guidance describes explicit discovery and keeps ambiguous evidence");
+            return;
+        }
+        if (args.Length == 2 && args[1] == "--revoked-cleanup-scan")
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(MainWindow);
+            var gate = type.GetField("autoDiscoveryScan", flags)!.GetValue(window)!;
+            var gateType = gate.GetType();
+            void Call(string name, params object[] values) => gateType.GetMethod(name, flags)!.Invoke(gate, values);
+            bool ShouldStart() => (bool)gateType.GetMethod("ShouldStart", flags)!.Invoke(gate, [true, true, false])!;
+            var resume = type.GetMethod("ResumeDiscoveryAfterRevokedCleanup", flags)
+                ?? throw new InvalidOperationException("Revoked cleanup scan transition is missing.");
+            var visit = (long)type.GetField("hostDiscoveryVisit", flags)!.GetValue(window)!;
+            var epoch = (long)type.GetField("filelessEpoch", flags)!.GetValue(window)!;
+            ((TabControl)window.FindName("ModeTabs")).SelectedIndex = 0;
+            ((FrameworkElement)window.FindName("HostPairingCard")).Visibility = Visibility.Visible;
+            void Finish(bool cleaned, long v, long e) => resume.Invoke(window, [cleaned, v, e]);
+            Call("BeginPairing"); Finish(false, visit, epoch);
+            if (ShouldStart()) throw new InvalidOperationException("Unsuccessful cleanup resumed discovery.");
+            Finish(true, visit, epoch);
+            if (!ShouldStart()) throw new InvalidOperationException("Successful cleanup did not resume discovery.");
+            Call("ScanStartFinished"); Call("BeginPairing"); Call("Pause"); Finish(true, visit, epoch);
+            if (ShouldStart()) throw new InvalidOperationException("Cleanup ignored an explicit user stop.");
+            Call("LeavePage"); Call("BeginPairing"); Finish(true, visit - 1, epoch);
+            if (ShouldStart()) throw new InvalidOperationException("An old page resumed a newer scan.");
+            Finish(true, visit, epoch - 1);
+            if (ShouldStart()) throw new InvalidOperationException("An old pairing resumed a newer scan.");
+            type.GetField("filelessStarting", flags)!.SetValue(window, true);
+            Finish(true, visit, epoch);
+            if (ShouldStart()) throw new InvalidOperationException("Cleanup resumed discovery during a new pairing.");
+            type.GetField("filelessStarting", flags)!.SetValue(window, false);
+            ((FrameworkElement)window.FindName("HostPairingCard")).Visibility = Visibility.Collapsed;
+            Finish(true, visit, epoch);
+            if (ShouldStart()) throw new InvalidOperationException("Cleanup resumed discovery on another page.");
+            File.WriteAllText(output, "revoked cleanup resumes only the current unpaused discovery visit");
+            return;
+        }
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         var deadline = DateTime.UtcNow.AddSeconds(15);
         var phase = 0;

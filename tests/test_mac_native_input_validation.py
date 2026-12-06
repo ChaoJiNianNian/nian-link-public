@@ -73,6 +73,12 @@ class MacNativeInputTests(unittest.TestCase):
     def test_valid_direct_arm64_inputs_reach_the_build_lock(self):
         self.assertIn('PASSED_NATIVE_VALIDATION', self.invoke())
 
+    def test_display_link_mode_requires_multidevice_candidate(self):
+        output = self.invoke('-DisplayLinkTesting')
+        self.assertIn('Display link testing requires the multi-device candidate', output)
+        self.assertNotIn('PASSED_NATIVE_VALIDATION', output)
+        self.assertIn('PASSED_NATIVE_VALIDATION', self.invoke('-MultiDeviceTesting', '-DisplayLinkTesting'))
+
     def test_previous_sdk_is_rejected_before_packaging(self):
         self.sdk.write_text('@echo 10.0.402\r\n', encoding='ascii')
         output = self.invoke()

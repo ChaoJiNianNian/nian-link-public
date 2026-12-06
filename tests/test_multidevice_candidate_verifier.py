@@ -232,6 +232,10 @@ class MultiDeviceCandidateVerifierTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differs'):
                 verify._verify_mac_export(self.root, self.bundle, '1.2.3')
 
+    def test_reviewed_mac_validator_pins_match_current_sources(self):
+        names = ['scripts/verify-mac-export-test.py', 'scripts/build-mac-export-test.py']
+        self.assertEqual(set(names), set(verify._check_pins(ROOT, names)))
+
     def test_limits_are_checked_before_external_validators(self):
         with patch.object(verify, 'MAX_ENTRIES', 1), \
              patch.object(verify, '_verify_fixed_keyboard', side_effect=AssertionError('must not run')):

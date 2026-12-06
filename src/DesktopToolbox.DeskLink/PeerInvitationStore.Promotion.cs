@@ -22,12 +22,18 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             delivery.RequireVerifiedPeerPromotion(this, receipt, ct);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(delivery.Identity, receipt.StageId, ct).ConfigureAwait(false);
+#endif
             RejectExistingPromotionEvidence();
             var status = await InspectPairingRecoveryLockedAsync(ct).ConfigureAwait(false);
             if (status.Phase != PairingRecoveryPhase.AwaitingPeer)
                 throw new InvalidOperationException("Peer pairing evidence is unavailable.");
             var pending = await ReadPendingAsync(ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Peer pending invitation is unavailable.");
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+#endif
             var readyCipher = await ReadReadyEvidenceFileAsync(ReadyEvidencePath, ct).ConfigureAwait(false);
             var ready = ParsePromotionReady(readyCipher);
             if (ready.Identity != delivery.Identity || pending.Identity != delivery.Identity ||

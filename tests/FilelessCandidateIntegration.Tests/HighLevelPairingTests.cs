@@ -157,6 +157,37 @@ public sealed class HighLevelPairingTests
         Assert.Equal("peer", store.Get()!.PeerName);
         Assert.Equal(PairingRecoveryPhase.None, (await vault.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
         Assert.True(vault.IsAuthorized("oldpeer", oldToken));
+        // Simulate the reported one-sided removal, then remove the peer's old
+        // invitation and run a fresh mutually confirmed exchange on both sides.
+        Assert.Equal(PairingRecoveryPhase.None, (await store.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+        await vault.RevokeAsync("peer", timeout.Token);
+        Assert.NotNull(store.Get());
+        Assert.True(await store.RemoveConfirmedAsync(store.Get()!, timeout.Token));
+        Assert.Null(store.Get());
+        var (nextOffer, nextIdentity) = CreateIdentity(hostCertificate, peerCertificate);
+        using var nextListener = new TcpListener(address, 0); nextListener.Start(1);
+        using var nextClient = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        nextClient.Bind(new IPEndPoint(address, 0));
+        var nextConnecting = nextClient.ConnectAsync((IPEndPoint)nextListener.LocalEndpoint, timeout.Token);
+        using var nextAccepted = await nextListener.AcceptSocketAsync(timeout.Token); await nextConnecting;
+        var nextHostTask = PairingAuthenticatedChannel.StartHostAsync(nextAccepted, hostCertificate, nextIdentity, nextOffer, timeout.Token);
+        var nextPeerTask = PairingAuthenticatedChannel.StartPeerAsync(nextClient, peerCertificate, nextIdentity, nextOffer, timeout.Token);
+        await Task.WhenAll(nextHostTask, nextPeerTask);
+        var nextPairing = new MultiPeerPairingCoordinator(vault, "host", address.ToString(), 24821, 24822, 24800, nextIdentity.HostFingerprint);
+        await using var nextHost = Construct<SecurePairingHost>(await nextHostTask, DiscoveryReviewLease.Start(network),
+            CancellationTokenSource.CreateLinkedTokenSource(timeout.Token), Task.CompletedTask, PrivateFiles.LoadTlsCertificate(hostPem), runtime);
+        await using var nextPeer = Construct<SecurePairingPeer>(await nextPeerTask, new TestNetwork(network),
+            CancellationTokenSource.CreateLinkedTokenSource(timeout.Token), PrivateFiles.LoadTlsCertificate(peerPem));
+        await Task.WhenAll(nextHost.ConfirmAsync(timeout.Token), nextPeer.WaitForRemoteConfirmationAsync(timeout.Token));
+        await Task.WhenAll(nextPeer.ConfirmAsync(timeout.Token), nextHost.WaitForRemoteConfirmationAsync(timeout.Token));
+        var nextHostCompletion = nextHost.CompletePairingAsync(nextPairing, timeout.Token);
+        var nextPeerCompletion = nextPeer.AcceptPairingOperationAsync(store, timeout.Token);
+        await Task.WhenAll(nextHostCompletion, nextPeerCompletion).WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True(await nextPeerCompletion);
+        Assert.Equal("peer", (await nextHostCompletion).Name);
+        Assert.NotNull(store.Get());
+        Assert.Equal(PairingRecoveryPhase.None, (await store.GetPairingRecoveryStatusAsync(timeout.Token)).Phase);
+        Assert.True(vault.IsAuthorized("oldpeer", oldToken));
     }
 
     private static T Construct<T>(params object[] arguments) => (T)(Activator.CreateInstance(typeof(T),

@@ -16,6 +16,36 @@ public sealed class CandidateScanRetryTests
         Nonce = Guid.NewGuid().ToString("N"), ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(1) };
 
     [Fact]
+    public async Task CandidateArrivingNearRoundEndRemainsSelectableUntilItsOwnExpiry()
+    {
+        var binding = Binding(Host);
+        var socket = new FakeTransport(Host, 53000, false);
+        var duration = TimeSpan.FromMilliseconds(1000);
+        var scan = DiscoveryScanSession.ForPreservingCandidatesTest(binding, duration, () => DateTimeOffset.UtcNow);
+        var run = CandidateDiscoveryRun.ForScanHandoffTest(scan, binding, socket,
+            () => DiscoveryReviewLease.ForTest(binding, TimeProvider.System), () => DateTimeOffset.UtcNow,
+            runDuration: duration, preserveLiveCandidates: true);
+        try
+        {
+            var queryBytes = await socket.Queries.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.Delay(650);
+            var now = DateTimeOffset.UtcNow;
+            Assert.True(DiscoveryQuery.TryParse(queryBytes.Packet, now, out var query));
+            socket.Inject(new(DiscoveryAnnouncement.Encode(Offer(), query!.ScanNonce, now, now.AddSeconds(2)),
+                new IPEndPoint(Peer, DiscoveryProtocol.Port), Host, 12));
+            var visibleBy = DateTime.UtcNow.AddSeconds(1);
+            while (run.GetCandidateChoices().Count == 0 && DateTime.UtcNow < visibleBy) await Task.Delay(10);
+            var choice = Assert.Single(run.GetCandidateChoices());
+            await Task.Delay(600); // Beyond the original one-second round, before the announcement expires.
+            Assert.False(run.Completion.IsCompleted);
+            var selection = await run.SelectCandidateAsync(run.Generation, choice.Id);
+            Assert.True(selection.ExpiresAtUtc > DateTimeOffset.UtcNow);
+            await selection.Lease.DisposeAsync();
+        }
+        finally { await run.DisposeAsync(); }
+    }
+
+    [Fact]
     public async Task ScannerFindsResponderWhichStartsAfterFirstQueryWithoutChangingNonce()
     {
         var started = DateTimeOffset.UtcNow;
@@ -252,6 +282,7 @@ public sealed class CandidateScanRetryTests
         public int BlockOnQuery { get; init; }
         public bool FailOnDispose { get; init; }
         public int BlockSynchronouslyOnQuery { get; init; }
+        public void Inject(CandidateDiscoveryDatagram packet) => incoming.Writer.TryWrite(packet);
         public Task SendQueryAsync(DiscoveryScanSession scan, CancellationToken ct) =>
             SendQueryGuardedAsync(scan, ct, send => send());
         public Task SendQueryGuardedAsync(DiscoveryScanSession scan, CancellationToken ct, Func<Func<Task>, Task> start)

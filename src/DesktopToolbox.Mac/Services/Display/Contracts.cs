@@ -14,5 +14,8 @@ public interface IMacDisplayControl : IDisposable
 }
 
 
-public sealed record MacDisplayReadAttempt(uint Offset, bool StandardChecksum, int WriteError, int? ReadError, string? ReplyHex);
+public sealed record MacDisplayReadAttempt(uint Offset, bool StandardChecksum, int WriteError, int? ReadError, string? ReplyHex)
+{
+    public int ReadLength { get; init; } = 11;
+}
 

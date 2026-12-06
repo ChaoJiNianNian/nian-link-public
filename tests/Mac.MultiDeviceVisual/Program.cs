@@ -25,11 +25,19 @@ using System.Text.Json;
 using Nian.Input.Control;
 using Nian.Input.Security;
 
-internal static class Program
+internal static partial class Program
 {
-    [STAThread] static void Main() => AppBuilder.Configure<FixtureApp>()
-        .UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-        .StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
+    // Absolute output directory for the prototype comparison capture mode ("--ui-capture DIR").
+    private static string uiCaptureOutput = "";
+
+    [STAThread] static void Main()
+    {
+        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        if (args.Length == 2 && args[0] == "--ui-capture") uiCaptureOutput = Path.GetFullPath(args[1]);
+        AppBuilder.Configure<FixtureApp>()
+            .UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+            .StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
+    }
 
     private sealed class FixtureApp : Application
     {
@@ -46,6 +54,7 @@ internal static class Program
                 var life = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
                 try
                 {
+                    if (!string.IsNullOrEmpty(uiCaptureOutput)) { await RunUiCaptureAsync(life); return; }
                     foreach (var variant in new[] { ThemeVariant.Light, ThemeVariant.Dark })
                     {
                         var window = new MacMultiDeviceWindow(Path.Combine(AppContext.BaseDirectory, "unused-synthetic-profile"), true, new FakeVault())

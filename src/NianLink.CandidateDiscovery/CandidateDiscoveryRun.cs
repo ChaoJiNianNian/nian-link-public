@@ -95,7 +95,6 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
 #endif
     private readonly Dictionary<Guid, DiscoveryCandidate> choiceIds = new();
     private readonly long startedAt = TimeProvider.System.GetTimestamp();
-    private readonly TimeSpan duration;
     private bool handoffCancelled, networkFailed;
     public Guid Generation { get; } = Guid.NewGuid();
 #if ISOLATED_SOCKET_CONFIGURATION_TEST
@@ -104,6 +103,8 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
 #endif
     private readonly CancellationTokenSource stopped;
     private readonly TaskCompletionSource stopFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool preserveLiveCandidates;
+    private long deadlineTicks;
     private int closed;
     private Exception? cleanupError;
     public Task Completion { get; }
@@ -115,13 +116,16 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
 #if ISOLATED_SOCKET_CONFIGURATION_TEST
         , bool disableTestDeadline = false
 #endif
+        , bool preserveLiveCandidates = false
         )
     {
         cancellation.ThrowIfCancellationRequested();
         this.scan = scan; this.responder = responder; this.transport = transport; this.active = active;
         if (handoffBinding is not null && (scan is null || !scan.IsBoundTo(handoffBinding)))
             throw new InvalidOperationException("Scan and handoff binding differ.");
-        this.handoffBinding = handoffBinding; this.duration = duration;
+        this.handoffBinding = handoffBinding;
+        this.preserveLiveCandidates = preserveLiveCandidates && scan is not null;
+        deadlineTicks = duration.Ticks;
         if ((scan is null) == (responder is null) || duration <= TimeSpan.Zero || duration > TimeSpan.FromSeconds(30))
             throw new ArgumentException("Invalid candidate discovery lifetime.");
         stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -140,20 +144,20 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
         Completion = Task.Run(RunAsync);
     }
 
-    public static CandidateDiscoveryRun StartScan(VerifiedLanBinding network, TimeSpan duration, CancellationToken cancellation = default)
+    public static CandidateDiscoveryRun StartScan(VerifiedLanBinding network, TimeSpan duration, CancellationToken cancellation = default, bool preserveLiveCandidates = false)
     {
         cancellation.ThrowIfCancellationRequested();
         var sessions = CandidateDiscoverySessions.Open(network);
         var binding = sessions.Binding;
         if (!binding.IsHardwareAvailable()) throw new InvalidOperationException("Approved hardware interface is unavailable.");
-        var scan = sessions.StartScan(duration);
+        var scan = preserveLiveCandidates ? DiscoveryScanSession.CreatePreservingCandidates(binding, duration) : sessions.StartScan(duration);
         WindowsDiscoveryDatagramSocket? socket = null;
         try
         {
             cancellation.ThrowIfCancellationRequested();
             socket = WindowsDiscoveryDatagramSocket.Open(binding, responder: false);
             cancellation.ThrowIfCancellationRequested();
-            return new(scan, null, socket, binding.IsHardwareAvailable, duration, binding, cancellation);
+            return new(scan, null, socket, binding.IsHardwareAvailable, duration, binding, cancellation, preserveLiveCandidates: preserveLiveCandidates);
         }
         catch (Exception error)
         {
@@ -190,13 +194,13 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
 
 #if ISOLATED_SOCKET_CONFIGURATION_TEST
     internal static CandidateDiscoveryRun ForScanTest(DiscoveryScanSession scan, ICandidateDiscoveryTransport transport,
-        Func<bool> active, TimeSpan duration, bool disableTestDeadline = false) => new(scan, null, transport, active, duration, disableTestDeadline: disableTestDeadline);
+        Func<bool> active, TimeSpan duration, bool disableTestDeadline = false, bool preserveLiveCandidates = false) => new(scan, null, transport, active, duration, disableTestDeadline: disableTestDeadline, preserveLiveCandidates: preserveLiveCandidates);
     internal static CandidateDiscoveryRun ForScanWithCancellationTest(DiscoveryScanSession scan, ICandidateDiscoveryTransport transport, CancellationToken cancellation) =>
         new(scan, null, transport, () => true, TimeSpan.FromSeconds(10), cancellation: cancellation);
     internal static CandidateDiscoveryRun ForScanHandoffTest(DiscoveryScanSession scan, DiscoveryNetworkBinding binding,
-        ICandidateDiscoveryTransport transport, Func<DiscoveryReviewLease> leaseFactory, Func<DateTimeOffset> clock, TimeSpan? runDuration = null, Func<bool>? testActive = null)
+        ICandidateDiscoveryTransport transport, Func<DiscoveryReviewLease> leaseFactory, Func<DateTimeOffset> clock, TimeSpan? runDuration = null, Func<bool>? testActive = null, bool preserveLiveCandidates = false)
     {
-        var run = new CandidateDiscoveryRun(scan, null, transport, testActive ?? (() => true), runDuration ?? TimeSpan.FromSeconds(10), binding);
+        var run = new CandidateDiscoveryRun(scan, null, transport, testActive ?? (() => true), runDuration ?? TimeSpan.FromSeconds(10), binding, preserveLiveCandidates: preserveLiveCandidates);
         run.testLeaseFactory = leaseFactory; run.testClock = clock; return run;
     }
     internal static CandidateDiscoveryRun ForResponderTest(DiscoveryResponderSession responder, ICandidateDiscoveryTransport transport,
@@ -228,7 +232,19 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
     }
 
     private bool WithinDeadline() => TimeProvider.System.GetElapsedTime(startedAt) is var elapsed &&
-        elapsed >= TimeSpan.Zero && elapsed < duration;
+        elapsed >= TimeSpan.Zero && elapsed.Ticks < Interlocked.Read(ref deadlineTicks);
+
+    private void PreserveCandidateDeadline()
+    {
+        if (!preserveLiveCandidates || scan is null || stopped.IsCancellationRequested) return;
+        var remaining = scan.Remaining();
+        var elapsed = TimeProvider.System.GetElapsedTime(startedAt);
+        if (elapsed < TimeSpan.Zero || remaining <= TimeSpan.Zero) return;
+        var extended = (elapsed + remaining).Ticks;
+        if (extended <= Interlocked.Read(ref deadlineTicks)) return;
+        Interlocked.Exchange(ref deadlineTicks, extended);
+        if (!stopped.IsCancellationRequested) stopped.CancelAfter(remaining);
+    }
 
     private static bool SameCandidate(DiscoveryCandidate left, DiscoveryCandidate right) =>
         left.Offer == right.Offer && left.ExpiresAtUtc == right.ExpiresAtUtc && left.Source.Equals(right.Source);
@@ -338,7 +354,10 @@ public sealed class CandidateDiscoveryRun : IAsyncDisposable
                 catch (OperationCanceledException) when (!stopped.IsCancellationRequested) { continue; }
                 if (!CheckActive() || stopped.IsCancellationRequested) break;
                 var source = new IPEndPoint(new IPAddress(packet.Source.Address.GetAddressBytes()), packet.Source.Port);
-                if (scan is not null) scan.Observe(packet.Data, source, packet.Destination, packet.InterfaceIndex);
+                if (scan is not null)
+                {
+                    if (scan.Observe(packet.Data, source, packet.Destination, packet.InterfaceIndex)) PreserveCandidateDeadline();
+                }
                 else
                 {
                     if (pairingInbox is not null && !DiscoveryProtocol.MulticastGroup.Equals(packet.Destination))

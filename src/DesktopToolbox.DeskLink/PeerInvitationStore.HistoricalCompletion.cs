@@ -10,6 +10,9 @@ public sealed partial class PeerInvitationStore
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryCommitmentLockedAsync(expectedCommitment, ct).ConfigureAwait(false);
+#endif
             var before = await CaptureHistoricalCompletionLockedAsync(lease, expectedCommitment, ct).ConfigureAwait(false);
             var after = await CaptureHistoricalCompletionLockedAsync(lease, expectedCommitment, ct).ConfigureAwait(false);
             if (before != after) throw new InvalidOperationException("Historical completion evidence changed.");

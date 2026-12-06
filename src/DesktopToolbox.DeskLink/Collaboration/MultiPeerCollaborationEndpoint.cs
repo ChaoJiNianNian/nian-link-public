@@ -20,9 +20,54 @@ public static class MultiPeerCollaborationEndpoint
     internal static CollaborationServer CreateForReverseShareTest(MultiDeviceCredentialVault vault, string peer, string root, string certificateFile) =>
         CreateCore(vault, peer, root, certificateFile, IPAddress.Loopback, 0, null, null, null, true);
 
+    // Internal loopback candidate only. The verified grant must be the same
+    // vault and peer that back this data endpoint's token provider.
+    internal static CollaborationServer CreateForDisplayCandidate(MultiDeviceCredentialVault vault, string peer, string root,
+        string certificateFile, Coordination.GrantBoundDisplayCandidate candidate, int port = 0,
+        string? receiveDirectory = null, IReadOnlyList<SharedDirectory>? shares = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (!candidate.IsBoundTo(vault, peer)) throw new UnauthorizedAccessException("显示器授权与连接设备不匹配。");
+        return CreateCore(vault, peer, root, certificateFile, IPAddress.Loopback, port, receiveDirectory, shares, null, false, candidate);
+    }
+
+    // Bootstrap only: accepting an offer neither approves nor enables a display command.
+    internal static CollaborationServer CreateForDisplayOfferCandidate(MultiDeviceCredentialVault vault, string peer, string root,
+        string certificateFile, Coordination.DisplayOfferCandidate candidate, int port = 0,
+        string? receiveDirectory = null, IReadOnlyList<SharedDirectory>? shares = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (!candidate.IsBoundTo(vault, peer)) throw new UnauthorizedAccessException("显示器提议与连接设备不匹配。");
+        return CreateCore(vault, peer, root, certificateFile, IPAddress.Loopback, port, receiveDirectory, shares, null, false, null, candidate);
+    }
+
+    // An offer is merely configuration data. This endpoint requires the same
+    // pair grant and explicitly approved live LAN binding as display commands.
+    internal static CollaborationServer CreateForLanDisplayOfferCandidate(MultiDeviceCredentialVault vault, string peer, string root,
+        string certificateFile, VerifiedLanBinding binding, int port, Coordination.DisplayOfferCandidate candidate,
+        string? receiveDirectory = null, IReadOnlyList<SharedDirectory>? shares = null)
+    {
+        ArgumentNullException.ThrowIfNull(binding); ArgumentNullException.ThrowIfNull(candidate);
+        if (!candidate.IsBoundTo(vault, peer)) throw new UnauthorizedAccessException("显示器提议与连接设备不匹配。");
+        return CreateCore(vault, peer, root, certificateFile, binding.Address, port, receiveDirectory, shares, binding, false, null, candidate);
+    }
+
+    // Candidate only: both the peer grant and an explicitly approved, currently
+    // active private physical LAN interface are required. No public entry point
+    // may turn this on implicitly.
+    internal static CollaborationServer CreateForLanDisplayCandidate(MultiDeviceCredentialVault vault, string peer, string root,
+        string certificateFile, VerifiedLanBinding binding, int port, Coordination.GrantBoundDisplayCandidate candidate,
+        string? receiveDirectory = null, IReadOnlyList<SharedDirectory>? shares = null)
+    {
+        ArgumentNullException.ThrowIfNull(binding); ArgumentNullException.ThrowIfNull(candidate);
+        if (!candidate.IsBoundTo(vault, peer)) throw new UnauthorizedAccessException("显示器授权与连接设备不匹配。");
+        return CreateCore(vault, peer, root, certificateFile, binding.Address, port, receiveDirectory, shares, binding, false, candidate);
+    }
+
     private static CollaborationServer CreateCore(MultiDeviceCredentialVault vault, string peer, string root,
         string certificateFile, IPAddress bindAddress, int port, string? receiveDirectory,
-        IReadOnlyList<SharedDirectory>? shares, VerifiedLanBinding? binding, bool reverseShareTest)
+        IReadOnlyList<SharedDirectory>? shares, VerifiedLanBinding? binding, bool reverseShareTest,
+        Coordination.GrantBoundDisplayCandidate? displayCandidate = null, Coordination.DisplayOfferCandidate? displayOfferCandidate = null)
     {
         ArgumentNullException.ThrowIfNull(vault);
         DeskflowProfile.ValidateName(peer);
@@ -55,6 +100,11 @@ public static class MultiPeerCollaborationEndpoint
         {
             ProfileDirectory = profile,
             CertificateFile = certificateFile,
+            AuthenticatedGrantKey = Convert.ToHexString(tokenHash),
+            DisplayCandidate = displayCandidate,
+            DisplayOfferCandidate = displayOfferCandidate,
+            DisplayCandidateBinding = displayCandidate is null ? null : binding,
+            DisplayOfferBinding = displayOfferCandidate is null ? null : binding,
             TokenProvider = ct =>
             {
                 ct.ThrowIfCancellationRequested();

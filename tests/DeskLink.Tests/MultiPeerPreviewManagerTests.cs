@@ -6,6 +6,53 @@ namespace DeskLink.Tests;
 public sealed class MultiPeerPreviewManagerTests
 {
     [Fact]
+    public async Task UnresolvedDisplayOperationCannotStartANewPreviewOrTakeKeyboard()
+    {
+        var keyboard = new Keyboard();
+        var topology = MultiScreenTopology.Create("host", ["one"],
+            [new MultiScreenDefinition("shared", false, [new("host", "h", 15), new("one", "m", 16)]) { AutoSwitchEnabled = true }]);
+        var screens = new MultiScreenDisplayState(topology);
+        screens.ConfirmVisible("shared", "host");
+        var router = new PendingScreenRouter();
+        var display = new MultiScreenDisplayCoordinator(topology, screens, keyboard.GetStateAsync, router, TimeSpan.FromMilliseconds(20));
+        var manager = new MultiPeerPreviewManager("host", ["one"], keyboard, display: display);
+        Assert.Equal("acceptedUnverified", (await manager.SwitchNormalAsync("host", "one")).VideoStatus);
+        var calls = keyboard.SwitchCalls;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.BeginAsync("one", "one"));
+        Assert.Equal(calls, keyboard.SwitchCalls);
+        Assert.Equal("one", keyboard.Active);
+        router.Done.SetResult(new("failed"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        while (screens.Pending is not null) await Task.Delay(10, timeout.Token);
+        var preview = await manager.BeginAsync("one", "one");
+        Assert.True(preview.IsActive);
+        await manager.EndAsync("one", preview.Id!);
+        await manager.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task UnresolvedDisplayOperationDoesNotPreventKeyboardReturn()
+    {
+        var keyboard = new Keyboard();
+        var topology = MultiScreenTopology.Create("host", ["one"],
+            [new MultiScreenDefinition("shared", false, [new("host", "h", 15), new("one", "m", 16)]) { AutoSwitchEnabled = true }]);
+        var screens = new MultiScreenDisplayState(topology);
+        screens.ConfirmVisible("shared", "host");
+        var router = new PendingScreenRouter();
+        var display = new MultiScreenDisplayCoordinator(topology, screens, keyboard.GetStateAsync, router, TimeSpan.FromMilliseconds(20));
+        var manager = new MultiPeerPreviewManager("host", ["one"], keyboard, display: display);
+        Assert.Equal("acceptedUnverified", (await manager.SwitchNormalAsync("host", "one")).VideoStatus);
+        var returned = await manager.SwitchNormalAsync("one", "host");
+        Assert.True(returned.InputTransferred);
+        Assert.Equal("host", keyboard.Active);
+        Assert.NotNull(screens.Pending);
+        router.Done.SetResult(new("failed"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        while (screens.Pending is not null) await Task.Delay(10, timeout.Token);
+        await manager.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ShutdownKeepsTheSessionAliveWhileDisplayOperationIsUnresolved()
     {
         var keyboard = new Keyboard();
@@ -255,6 +302,46 @@ public sealed class MultiPeerPreviewManagerTests
         var switchRevision = (await keyboard.GetStateAsync(default)).Revision;
         await manager.OnFocusChangedAsync(new("two", switchRevision));
         Assert.Equal(new[] { "two" }, display.Targets);
+    }
+
+    [Fact]
+    public async Task NormalSwitchDoesNotApplyDisplayWhenReturnedStateStillMarksInputOnly()
+    {
+        var keyboard = new SuppressedAfterSwitchKeyboard(); var display = new Display();
+        await using var manager = new MultiPeerPreviewManager("host", ["one"], keyboard, display: display);
+        var result = await manager.SwitchNormalAsync("host", "one");
+        Assert.True(result.InputTransferred);
+        Assert.Equal("notAttempted", result.VideoStatus);
+        Assert.Empty(display.Targets);
+        await manager.OnFocusChangedAsync(new("one", 2));
+        Assert.Empty(display.Targets);
+    }
+
+    [Fact]
+    public async Task InputOnlySwitchRemainsAvailableWithoutDisplayLinkage()
+    {
+        var keyboard = new SuppressedAfterSwitchKeyboard();
+        await using var manager = new MultiPeerPreviewManager("host", ["one"], keyboard);
+        var result = await manager.SwitchNormalAsync("host", "one");
+        Assert.True(result.Ok);
+        Assert.True(result.InputTransferred);
+    }
+
+    private sealed class SuppressedAfterSwitchKeyboard : IMultiPeerKeyboard
+    {
+        private bool switched;
+        public Task<DeskLinkState> StartAsync(CancellationToken ct) => GetStateAsync(ct);
+        public Task<DeskLinkState> GetStateAsync(CancellationToken ct) => Task.FromResult(new DeskLinkState
+        { ProcessState = DeskLinkProcessState.Running, NativeControlAvailable = true,
+            ActiveComputer = switched ? "one" : "host", ConnectedComputers = ["one"],
+            Revision = switched ? 2 : 1, DisplaySuppressed = switched });
+        public Task<DeskLinkSwitchResult> SwitchIfCurrentAsync(string target, string expected, long expectedRevision, CancellationToken ct)
+        {
+            switched = true;
+            return Task.FromResult(new DeskLinkSwitchResult { Ok = true, InputTransferred = true, ActiveComputer = target });
+        }
+        public Task<DeskLinkState> StopAsync(CancellationToken ct) => GetStateAsync(ct);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]

@@ -12,6 +12,73 @@ internal static class Program
     {
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("An absolute output file is required.");
         var app = new Application();
+        if (args.Length == 2 && args[1] == "product-fixed-role")
+        {
+            try
+            {
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var roleType = typeof(MainWindow).Assembly.GetType("NianLink.MultiDevice.AutomaticPackageRole")!;
+                var constructor = typeof(MainWindow).GetConstructor(flags, null, [typeof(string), typeof(string), roleType], null)
+                    ?? throw new InvalidOperationException("product role constructor is missing");
+                foreach (var role in new[] { "Host", "Peer" })
+                {
+                    var candidate = (MainWindow)constructor.Invoke([Path.Combine(Path.GetDirectoryName(args[0])!, "product-ui-" + Guid.NewGuid().ToString("N")), "synthetic.exe", Enum.Parse(roleType, role)]);
+                    var host = (System.Windows.Controls.Button)candidate.FindName("HostRoleButton");
+                    var peer = (System.Windows.Controls.Button)candidate.FindName("PeerRoleButton");
+                    var tabs = (System.Windows.Controls.TabControl)candidate.FindName("ModeTabs");
+                    var expected = role == "Host" ? 0 : 1;
+                    if (tabs.SelectedIndex != expected || host.Visibility != (expected == 0 ? Visibility.Visible : Visibility.Collapsed) || peer.Visibility != (expected == 1 ? Visibility.Visible : Visibility.Collapsed))
+                        throw new InvalidOperationException("wrong role selected or opposite role exposed");
+                    var select = typeof(MainWindow).GetMethod("SelectWorkspaceRole_Click", flags)!;
+                    select.Invoke(candidate, [expected == 0 ? peer : host, new RoutedEventArgs()]);
+                    if (tabs.SelectedIndex != expected) throw new InvalidOperationException("product switched to a different role");
+                    var opposite = (System.Windows.Controls.TabItem)tabs.Items[expected == 0 ? 1 : 0];
+                    if (opposite.IsEnabled) throw new InvalidOperationException("opposite product role remains selectable by keyboard");
+                    tabs.SelectedIndex = expected == 0 ? 1 : 0;
+                    if (tabs.SelectedIndex != expected) throw new InvalidOperationException("product allowed a direct role change");
+                    var subtitle = (System.Windows.Controls.TextBlock)candidate.FindName("WorkspaceSubtitle");
+                    if (subtitle.Text.Contains("测试版")) throw new InvalidOperationException("product UI exposes a test-only label");
+                }
+                var legacy = new MainWindow(Path.Combine(Path.GetDirectoryName(args[0])!, "legacy-ui-" + Guid.NewGuid().ToString("N")), "synthetic.exe");
+                var legacyPeer = (System.Windows.Controls.Button)legacy.FindName("PeerRoleButton");
+                var legacyTabs = (System.Windows.Controls.TabControl)legacy.FindName("ModeTabs");
+                typeof(MainWindow).GetMethod("SelectWorkspaceRole_Click", flags)!.Invoke(legacy, [legacyPeer, new RoutedEventArgs()]);
+                if (legacyPeer.Visibility != Visibility.Visible || legacyTabs.SelectedIndex != 1)
+                    throw new InvalidOperationException("legacy candidate role selection changed");
+                File.WriteAllText(args[0], "product Host and Peer are fixed to their own role; opposite selection is inaccessible");
+            }
+            catch (Exception error) { File.WriteAllText(args[0], error.ToString()); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length == 2 && args[1] == "host-preview-start-refresh")
+        {
+            try
+            {
+                var profile = Path.Combine(Path.GetDirectoryName(args[0])!, "host-preview-profile-" + Guid.NewGuid().ToString("N"));
+                var candidate = new MainWindow(profile, Path.Combine(profile, "not-running.exe"));
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var list = (System.Windows.Controls.ListBox)candidate.FindName("HostDevices");
+                var share = (System.Windows.Controls.CheckBox)candidate.FindName("HostSharePreview");
+                var device = new DesktopToolbox.DeskLink.TrustedDeviceIdentity("synthetic-peer", new string('A', 64));
+                list.ItemsSource = new[] { device };
+                list.SelectedItem = device;
+                typeof(MainWindow).GetMethod("RefreshHostPreviewToggle", flags)!.Invoke(candidate, null);
+                if (share.IsEnabled || share.IsChecked == true) throw new InvalidOperationException("unstarted share should be disabled and off");
+                var runtime = (DesktopToolbox.DeskLink.MultiPeerRuntime)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DesktopToolbox.DeskLink.MultiPeerRuntime));
+                var published = typeof(DesktopToolbox.DeskLink.MultiPeerRuntime).GetField("publishedDevices", flags)!;
+                published.SetValue(runtime, new[] { new DesktopToolbox.DeskLink.MultiPeerDeviceEndpoint(device.Name, "windows", 1) });
+                typeof(MainWindow).GetField("host", flags)!.SetValue(candidate, runtime);
+                // WorkAsync and the status timer refresh the same device controls after start.
+                typeof(MainWindow).GetMethod("RefreshDeviceControls", flags)!.Invoke(candidate, null);
+                if (!share.IsEnabled || share.IsChecked == true) throw new InvalidOperationException("starting sharing must enable the selected device's permission without granting it");
+                published.SetValue(runtime, Array.Empty<DesktopToolbox.DeskLink.MultiPeerDeviceEndpoint>());
+                typeof(MainWindow).GetMethod("RefreshDeviceControls", flags)!.Invoke(candidate, null);
+                if (share.IsEnabled || share.IsChecked == true) throw new InvalidOperationException("stopping sharing must disable the permission");
+                File.WriteAllText(args[0], "selected device permission follows sharing state and remains off until explicitly granted");
+            }
+            catch (Exception error) { File.WriteAllText(args[0], error.ToString()); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length == 2 && args[1] == "network-status-busy-ui")
         {
             var profile = Path.Combine(Path.GetDirectoryName(args[0])!, "network-busy-profile-" + Guid.NewGuid().ToString("N"));

@@ -32,6 +32,7 @@ public partial class MainWindow
     private PreviewReturnWindow? targetReturn;
     private bool targetReturnClosing;
     private LivePreviewUploadController? peerLiveUpload;
+    private readonly PeerDataRetirement<LivePreviewUploadController> peerUploadRetirement = new();
     private DetachedPreviewWindow? hostDetached;
     private DeskflowPreviewSession? hostDetachedSession;
     private string? hostDetachedPeer;
@@ -70,7 +71,7 @@ public partial class MainWindow
         var source = new RemoteSubscriptionControlLivePreviewSource(() => ReferenceEquals(peerData, data) ? data : null,
             () => peerViewEnabled && peerRemoteGenerationSupported && peerRemoteLiveSupported && peerRemoteSource?.Availability == "enabled");
         var session = new DeskflowPreviewSession(PreviewPeer(current, invitation), source);
-        var window = new DetachedPreviewWindow(session, invitation.PeerName, invitation.HostName,
+        var window = new DetachedPreviewWindow(session, DisplayDeviceName(invitation.PeerName), DisplayDeviceName(invitation.HostName),
             () => PreviewForeground.IsOwnedCaptureWindow(keyboard.ProcessId, current.OwnsLiveProcess));
         window.SetClearBlueAppearance();
         peerDetached = window; peerDetachedSession = session;
@@ -104,7 +105,7 @@ public partial class MainWindow
         if (keyboard.ProcessId is not > 0) throw new InvalidOperationException("键鼠共享尚未准备好。");
         var session = await current.CreateHostPreviewSessionAsync(selected.Name, CancellationToken.None);
         if (!HostPreviewStillCurrent(selected.Name, viewEpoch, () => ReferenceEquals(current, host))) { await session.DisposeAsync(); return; }
-        var window = new DetachedPreviewWindow(session, "Windows", selected.Name,
+        var window = new DetachedPreviewWindow(session, DisplayDeviceName(localIdentity), DisplayDeviceName(selected.Name),
             () => PreviewForeground.IsOwnedCaptureWindow(keyboard.ProcessId, current.OwnsLiveKeyboardProcess));
         window.SetClearBlueAppearance();
         hostDetached = window; hostDetachedSession = session; hostDetachedPeer = selected.Name;
@@ -255,7 +256,7 @@ public partial class MainWindow
         var invitation = peerStore?.Get() ?? throw new InvalidOperationException("请先连接主控。");
         var settings = peerSettings ?? throw new InvalidOperationException("本机设置尚未打开。");
         var key = InvitationKey(invitation);
-        await settings.SetAsync(key, settings.Get(key) with { PreviewRefreshSeconds = seconds }, token);
+        await settings.UpdateAsync(key, old => old with { PreviewRefreshSeconds = seconds }, token);
         peerRefreshSeconds = seconds;
         SetRefreshChoice(PeerRefreshChoice, seconds);
         Feedback.Text = "监看刷新已保存；操作时自动使用实时画面。";
@@ -317,12 +318,54 @@ public partial class MainWindow
         HostSharePreview.IsChecked = selected is not null && hostPreviewShares.Contains(selected.Name);
     }
 
+    private async Task RestoreHostViewPreferenceAsync()
+    {
+        var current = host;
+        var selected = HostDevices.SelectedItem as TrustedDeviceIdentity;
+        if (current is null || selected is null || !current.Devices.Any(x => x.Name == selected.Name))
+        { hostViewEnabled = false; HostViewPreview.IsChecked = false; return; }
+        var saved = await current.GetFileSettingsAsync(selected.Name, CancellationToken.None);
+        if (!ReferenceEquals(current, host) || !ReferenceEquals(selected, HostDevices.SelectedItem)) return;
+        HostViewPreview.IsChecked = saved.ViewPreviewEnabled;
+        hostViewEnabled = hostMiniService is null && saved.ViewPreviewEnabled;
+        previewEpoch++;
+    }
+
+    private async Task RestoreHostSharingPreferencesAsync()
+    {
+        var current = host;
+        if (current is null) return;
+        hostPreviewShares.Clear();
+        foreach (var device in current.Devices)
+        {
+            var saved = await current.GetFileSettingsAsync(device.Name, CancellationToken.None);
+            if (!ReferenceEquals(current, host)) return;
+            if (saved.SharePreviewEnabled) hostPreviewShares.Add(device.Name);
+        }
+        RefreshHostPreviewToggle();
+        await RestoreHostViewPreferenceAsync();
+    }
+
+    private void RestorePeerPreferences(MultiPeerInvitation invitation)
+    {
+        var saved = (peerSettings ?? throw new InvalidOperationException("本机设置尚未打开。"))
+            .Get(InvitationKey(invitation));
+        peerClipboardEnabled = saved.ClipboardEnabled;
+        peerViewEnabled = saved.ViewPreviewEnabled;
+        peerShareEnabled = saved.SharePreviewEnabled;
+        PeerClipboard.IsChecked = saved.ClipboardEnabled;
+        PeerViewPreview.IsChecked = saved.ViewPreviewEnabled;
+        PeerSharePreview.IsChecked = saved.SharePreviewEnabled;
+        previewEpoch++;
+    }
+
     private async void HostViewPreview_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
         if (hostMiniService is not null && HostViewPreview.IsChecked == true)
         { HostViewPreview.IsChecked = false; throw new InvalidOperationException("请在互联小窗中查看画面。"); }
         if (host is null || HostDevices.SelectedItem is not TrustedDeviceIdentity selected || !host.Devices.Any(x => x.Name == selected.Name))
         { HostViewPreview.IsChecked = false; throw new InvalidOperationException("请先选择已连接的设备。"); }
+        await host.SetPreviewPreferencesAsync(selected.Name, HostViewPreview.IsChecked == true, null, CancellationToken.None);
         hostViewEnabled = HostViewPreview.IsChecked == true; previewEpoch++;
         if (!hostViewEnabled) await ClearHostViewAsync(); else await PollHostPreviewAsync();
     });
@@ -336,6 +379,7 @@ public partial class MainWindow
             if (host is null || !host.Devices.Any(x => x.Name == device.Name)) throw new InvalidOperationException("请先启动设备共享。");
             previewEpoch++;
             if (!wanted) hostPreviewShares.Remove(device.Name);
+            await host.SetPreviewPreferencesAsync(device.Name, null, wanted, CancellationToken.None);
             await host.SetPreviewSourceAsync(device.Name, Source(device.Name).SetAvailability(wanted ? Availability() : "disabled"), CancellationToken.None, livePreviewCapture);
             if (wanted) hostPreviewShares.Add(device.Name); else Cadence(device.Name).Reset();
             Feedback.Text = wanted ? "已允许所选设备查看本机画面。" : "已关闭对所选设备的画面共享。";
@@ -353,6 +397,10 @@ public partial class MainWindow
     private async Task SetPeerViewPreviewAsync(bool enabled, CancellationToken cancellationToken)
     {
         var data = peerData ?? throw new InvalidOperationException("请先连接主控。");
+        var invitation = peerStore?.Get() ?? throw new InvalidOperationException("请先确认配对。");
+        var settings = peerSettings ?? throw new InvalidOperationException("本机设置尚未打开。");
+        var key = InvitationKey(invitation);
+        await settings.UpdateAsync(key, old => old with { ViewPreviewEnabled = enabled }, cancellationToken);
         peerViewEnabled = enabled; PeerViewPreview.IsChecked = enabled; previewEpoch++;
         if (!peerViewEnabled)
         {
@@ -370,8 +418,12 @@ public partial class MainWindow
         await WorkAsync(async () =>
         {
             var data = peerData ?? throw new InvalidOperationException("请先连接主控。");
+            var invitation = peerStore?.Get() ?? throw new InvalidOperationException("请先确认配对。");
+            var settings = peerSettings ?? throw new InvalidOperationException("本机设置尚未打开。");
+            var key = InvitationKey(invitation);
             previewEpoch++;
             if (!wanted) { peerShareEnabled = false; if (peerLiveUpload is { } upload) await upload.ObserveAsync(null, false); }
+            await settings.UpdateAsync(key, old => old with { SharePreviewEnabled = wanted });
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await data.SetPreviewSourceAsync(peerPreviewSource.SetAvailability(wanted ? Availability() : "disabled"), timeout.Token);
             if (wanted) peerShareEnabled = true; else peerCaptureCadence.Reset();
@@ -465,7 +517,9 @@ public partial class MainWindow
         }
         var source = peerPreviewSource.SetAvailability(peerShareEnabled ? Availability() : "disabled");
         await data.SetPreviewSourceAsync(source, timeout.Token);
-        var status = await data.GetStatusAsync(timeout.Token, supportsLivePreview: livePreviewCapture.IsSupported, supportsPassivePreviewGeneration: true);
+        var status = await data.GetStatusAsync(timeout.Token, supportsLivePreview: livePreviewCapture.IsSupported, supportsPassivePreviewGeneration: true,
+            displayName: DisplayDeviceName(localIdentity));
+        await SyncPeerDisplayNameAsync(data, status.DisplayName);
         peerRemoteSource = status.LocalPreviewSourceStatus; peerRemoteLiveSupported = status.LivePreviewSupported;
         peerRemoteGenerationSupported = status.PassivePreviewGenerationSupported;
         if (frame is not null) UpdatePeerDetached(frame);
@@ -478,12 +532,14 @@ public partial class MainWindow
             status.PreviewRefreshSeconds, status.CaptureMaxWidth, status.CaptureMaxHeight)) return;
         var epoch = previewEpoch;
         var captured = await previewCapture.CaptureAsync(timeout.Token, status.CaptureMaxWidth, status.CaptureMaxHeight);
-        if (epoch != previewEpoch || !ReferenceEquals(data, peerData) || !peerShareEnabled || Availability() != "enabled") return;
+        if (!PeerPreviewCaptureStillCurrent(data, epoch, Availability() == "enabled")) return;
         captured = captured with { RequestId = status.CaptureRequestId, SourceStatus = source, CaptureSequence = peerPreviewSource.NextSequence(status.CaptureRequestId) };
         await data.PublishPreviewAsync(captured, timeout.Token);
     }
 
     private static bool ShouldRotate(long last) => last == 0 || Stopwatch.GetElapsedTime(last) >= TimeSpan.FromSeconds(3);
+    private bool PeerPreviewCaptureStillCurrent(CollaborationClient data, long epoch, bool available) =>
+        epoch == previewEpoch && ReferenceEquals(data, peerData) && peerShareEnabled && available;
     private string Availability() => !previewSessionLocked && WindowsPreviewCaptureProvider.IsInteractiveDesktop() ? "enabled" : "locked";
 
     private async Task ClearHostViewAsync()
@@ -511,6 +567,11 @@ public partial class MainWindow
 
     private async Task StopPeerPreviewAsync()
     {
+        // Revoke local preview consent and invalidate any capture before waiting
+        // on a potentially slow or failed upload/session shutdown.
+        previewEpoch++; peerViewEnabled = peerShareEnabled = false; PeerViewPreview.IsChecked = PeerSharePreview.IsChecked = false;
+        peerPreviewRequest = null; peerPreviewRenewed = 0; peerCaptureCadence.Reset(); lastPeerFrame = PreviewFrame.Off();
+        SetPreview(PeerPreviewImage, PeerPreviewStatus, PreviewFrame.Off());
 #if DISCOVERY_PORTABLE
         // An existing stop can already be in flight while CanStop is false.
         // Await its shared cleanup task before closing or retiring the connection.
@@ -520,10 +581,7 @@ public partial class MainWindow
         ClosePeerDetached(); peerRemoteSource = null; peerRemoteLiveSupported = peerRemoteGenerationSupported = false;
         PeerRefreshChoice.IsEnabled = false;
         CloseTargetReturn();
-        if (peerLiveUpload is { } upload) { peerLiveUpload = null; await upload.DisposeAsync(); }
-        previewEpoch++; peerViewEnabled = peerShareEnabled = false; PeerViewPreview.IsChecked = PeerSharePreview.IsChecked = false;
-        peerPreviewRequest = null; peerPreviewRenewed = 0; peerCaptureCadence.Reset(); lastPeerFrame = PreviewFrame.Off();
-        SetPreview(PeerPreviewImage, PeerPreviewStatus, PreviewFrame.Off());
+        await RetirePeerUploadAsync();
         if (peerData is not { } data) return;
         try
         {
@@ -533,6 +591,13 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is IOException or System.Net.Sockets.SocketException or OperationCanceledException or UnauthorizedAccessException or ObjectDisposedException) { }
     }
+
+    private Task RetirePeerUploadAsync() => peerUploadRetirement.RetireAsync(() =>
+    {
+        var upload = peerLiveUpload;
+        peerLiveUpload = null;
+        return upload;
+    }, async upload => await upload.DisposeAsync());
 
     private static void SetPreview(Image image, TextBlock label, PreviewFrame frame)
     {

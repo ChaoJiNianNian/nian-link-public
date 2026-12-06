@@ -46,6 +46,7 @@ public interface IPeerMiniBackend
 public sealed class PeerMiniService : IMiniCollaborationService, IAsyncDisposable
 {
     private readonly string local, host;
+    private readonly Func<string, string>? displayName;
     private readonly IPeerMiniBackend backend;
     private readonly SemaphoreSlim gate = new(1, 1);
     private MiniCollaborationSnapshot snapshot;
@@ -56,10 +57,11 @@ public sealed class PeerMiniService : IMiniCollaborationService, IAsyncDisposabl
     public bool PreviewControlReady => !disposed && Snapshot.Connected && backend.PreviewControlReady;
     public string PreviewControlHint => backend.PreviewControlHint;
 
-    public PeerMiniService(string local, string host, IPeerMiniBackend backend)
+    public PeerMiniService(string local, string host, IPeerMiniBackend backend, Func<string, string>? displayName = null)
     {
         this.backend = backend ?? throw new ArgumentNullException(nameof(backend));
-        snapshot = PeerMiniState.Create(local, host, new(), false);
+        this.displayName = displayName;
+        snapshot = PeerMiniState.Create(local, host, new(), false, displayName);
         this.local = local; this.host = host;
     }
 
@@ -70,7 +72,7 @@ public sealed class PeerMiniService : IMiniCollaborationService, IAsyncDisposabl
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var view = await backend.ReadAsync(token);
-            var next = PeerMiniState.Create(local, host, view.Keyboard, view.DataConnected) with
+            var next = PeerMiniState.Create(local, host, view.Keyboard, view.DataConnected, displayName) with
             {
                 PreviewEnabled = view.PreviewEnabled, PreviewRefreshSeconds = view.PreviewRefreshSeconds,
                 Preview = view.DataConnected ? view.Preview : PreviewFrame.Off("disconnected"),

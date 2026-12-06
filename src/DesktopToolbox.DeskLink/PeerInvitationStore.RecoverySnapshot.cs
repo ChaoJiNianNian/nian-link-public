@@ -59,6 +59,10 @@ public sealed partial class PeerInvitationStore
             var binding = new PairingHistoricalBinding(pending.Identity, ready.StageId, ready.Slot,
                 ready.DataPortBase, invitation.Host, invitation.Port, invitation.KeyboardPort,
                 invitation.DataPort, pending.InvitationDigest);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(binding.Identity, binding.StageId, ct).ConfigureAwait(false);
+            await RejectResearchHistoryTokenLockedAsync(invitation.Token, ct).ConfigureAwait(false);
+#endif
             var pendingCipher = await ReadReadyEvidenceFileAsync(Path.Combine(directory, PendingInvitationFile), ct).ConfigureAwait(false);
             var active = File.Exists(file) ? await ReadReadyEvidenceFileAsync(file, ct).ConfigureAwait(false) : null;
             var reservation = File.Exists(ReservationPath) ? await ReadReadyEvidenceFileAsync(ReservationPath, ct).ConfigureAwait(false) : null;

@@ -12,7 +12,22 @@ public sealed class MacMediaBridge : IMacMediaBridge
     private readonly string executable;
     private Process? child;
     private bool disposed;
-    public MacMediaBridge(string? executable = null) => this.executable = executable ?? Path.Combine(AppContext.BaseDirectory, "DeskLinkMedia");
+    public MacMediaBridge(string? executable = null) => this.executable = executable ?? ResolveDefaultExecutable();
+    // Managed assemblies may be relocated under Contents/Resources/NianManaged while native helpers stay
+    // in Contents/MacOS; both layouts must resolve the same reviewed helper executable.
+    private static string ResolveDefaultExecutable()
+    {
+        var beside = Path.Combine(AppContext.BaseDirectory, "DeskLinkMedia");
+        if (File.Exists(beside)) return beside;
+        // Managed assemblies may live under Contents/Resources/NianManaged, one level deeper than
+        // the bundle root, so walk up and look for Contents/MacOS beside each ancestor.
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "MacOS", "DeskLinkMedia");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return beside;
+    }
 
     public async Task<JsonDocument> RequestAsync(object request, CancellationToken cancellationToken = default)
     {
@@ -24,7 +39,7 @@ public sealed class MacMediaBridge : IMacMediaBridge
             if (child is null || child.HasExited)
             {
                 child?.Dispose();
-                if (!File.Exists(executable)) throw new FileNotFoundException("Mac媒体组件缺失，请重新安装完整客户端。");
+                if (!File.Exists(executable)) throw new FileNotFoundException("Mac媒体组件缺失，请重新安装完整客户端。诊断：path=" + executable + " base=" + AppContext.BaseDirectory);
                 child = new Process { StartInfo = new(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
                 if (!child.Start()) throw new IOException("无法启动Mac媒体组件。");
                 // Drain native diagnostics without retaining user clipboard or screen information.

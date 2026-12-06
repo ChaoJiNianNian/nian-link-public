@@ -17,6 +17,9 @@ public sealed partial class PeerInvitationStore
 
     private void RejectExistingFinalizationEvidence()
     {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        RejectLocalRevocationMarker();
+#endif
         RejectLinks(FinalizingPath);
         if (File.Exists(FinalizingPath) || Directory.Exists(FinalizingPath) || Volatile.Read(ref unsafePromotion) != 0)
             throw new InvalidOperationException("Pairing finalization requires recovery.");
@@ -40,6 +43,9 @@ public sealed partial class PeerInvitationStore
     {
             ObjectDisposedException.ThrowIf(disposed, this);
             requireAuthority();
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(oldIdentity, receipt.StageId, ct).ConfigureAwait(false);
+#endif
             RejectExistingFinalizationEvidence();
             var completed = Directory.EnumerateFileSystemEntries(directory, "peer-completed-*.bin").ToArray();
             if (completed.Length >= 64) throw new InvalidOperationException("Pairing completion history is full.");
@@ -51,6 +57,9 @@ public sealed partial class PeerInvitationStore
                 ?? throw new InvalidOperationException("Promoted invitation is unavailable.");
             var pending = await ReadPendingAsync(ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Pending invitation is unavailable.");
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+#endif
             var readyBytes = await ReadReadyEvidenceFileAsync(ReadyEvidencePath, ct).ConfigureAwait(false);
             var ready = ParsePromotionReady(readyBytes);
             if (promoted != Volatile.Read(ref invitation) || pending.Identity != oldIdentity || ready.Identity != oldIdentity ||

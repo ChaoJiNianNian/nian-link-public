@@ -10,6 +10,9 @@ internal sealed partial class PairingTlsConsentSession
         private PairingHistoricalSnapshot? historicalRetiredAck;
         private PeerInvitationStore? finishedPeerStore;
         private PairingHistoricalBinding? verifiedPeerHostFinished;
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        internal Func<Task>? BeforePeerRetireForResearchTest { get; set; }
+#endif
 
         internal void RequireVerifiedHostRetired(MultiDeviceCredentialVault vault, PairingPrepareReceipt receipt, CancellationToken ct)
         {
@@ -101,6 +104,9 @@ internal sealed partial class PairingTlsConsentSession
             var commitment = root.GetProperty("commitment").GetString() ?? "";
             if (!SameDeliveryDigest(binding.Commitment(), commitment)) throw new InvalidDataException("Historical completion commitment differs.");
             lock (owner.gate) { owner.CheckDelivery(this, ct); finishedPeerStore = store; verifiedPeerHostFinished = binding; }
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            if (BeforePeerRetireForResearchTest is { } checkpoint) await checkpoint().ConfigureAwait(false);
+#endif
             await store.RetireCompletedAsync(this, binding, ct).ConfigureAwait(false);
             await owner.WriteRecoveryFrameAsync("recovery-retired-ack", commitment, ct).ConfigureAwait(false);
             owner.CheckDelivery(this, ct);

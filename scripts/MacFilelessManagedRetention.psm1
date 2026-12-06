@@ -207,7 +207,7 @@ function Assert-NianManagedMacVerifierInputs {
     $root = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $checks = [ordered]@{
         'scripts/verify_mac_fileless_candidate.py' = '500665D533F657782F791C1C33D21C512D53911509061ACE0A928427889F7DAD'
-        'src/DesktopToolbox.Mac/build/package_app.py' = 'C65A0F85DC5381D4A9B2DC23424EADDACF9496410B6AA476D2B869738BFE2B74'
+        'src/DesktopToolbox.Mac/build/package_app.py' = 'F2F7BA3C3ABA68E30A1CC128BCE7C94AEE9B241149D6CD128CA7B8F70D6DB7ED'
         'src/DesktopToolbox.Mac/build/preview_identity.py' = '1D753A5A05B9939E9254C2DB26137A8CF18FE4555639E35B69CBA3D38C3007FD'
     }
     $rawHashes = @{}

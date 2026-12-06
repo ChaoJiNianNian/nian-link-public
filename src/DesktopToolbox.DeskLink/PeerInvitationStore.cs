@@ -22,6 +22,10 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
     private int unfinishedPromotion;
     private long invitationRevision;
     private bool disposed;
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+    private DesktopToolbox.Core.DataDirectoryLease? researchDirectoryLease;
+    internal bool HasResearchDirectoryLeaseForTesting => researchDirectoryLease is not null;
+#endif
     // Internal deterministic synchronization for a concurrent-read regression test.
     internal Action? InvitationReadCheckpointForTesting { get; set; }
 
@@ -42,12 +46,39 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
         RejectLinks(directory);
         Directory.CreateDirectory(directory);
         RejectLinks(directory);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Peer revocation research requires Windows directory leases.");
+        var directoryLease = DesktopToolbox.Core.DataDirectoryLease.Acquire(directory);
+        if (!directoryLease.Exists) { directoryLease.Dispose(); throw new IOException("The research store directory is unavailable."); }
+        FileStream lease;
+        try
+        {
+            var lockFile = Path.Combine(directory, ".peer-invitation.lock");
+            RejectLinks(lockFile);
+            lease = new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch { directoryLease.Dispose(); throw; }
+        var store = new PeerInvitationStore(directory, protector, lease) { researchDirectoryLease = directoryLease };
+#else
         var lockFile = Path.Combine(directory, ".peer-invitation.lock");
         RejectLinks(lockFile);
         var lease = new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var store = new PeerInvitationStore(directory, protector, lease);
+#endif
         try
         {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            // A marker always wins over any older promotion/finalization journal.
+            // Until cleanup is implemented, reopen remains fail-closed.
+            RejectLinks(store.LocalRevocationMarkerPath);
+            if (File.Exists(store.LocalRevocationMarkerPath) || Directory.Exists(store.LocalRevocationMarkerPath))
+            {
+                try { store.logicalRevocation = await store.ReadLogicalRevocationLockedAsync(ct).ConfigureAwait(false); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or InvalidDataException or ArgumentException)
+                { Volatile.Write(ref store.unsafePromotion, 1); return store; }
+                if (store.logicalRevocation is null) { Volatile.Write(ref store.unsafePromotion, 1); return store; }
+            }
+#endif
             RejectLinks(store.file);
             if (File.Exists(store.file))
             {
@@ -62,6 +93,24 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
                 }
                 finally { CryptographicOperations.ZeroMemory(plain); }
             }
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            // Until replay checks can be bound to every recovery write, do not
+            // resume a journal when a retained revocation history exists.
+            try
+            {
+                var historyBytes = await ReadResearchProtectedFileAsync(store.LocalRevocationHistoryPath, ct).ConfigureAwait(false);
+                if (historyBytes is not null)
+                {
+                    var history = store.DecodeProtectedResearchHistory(historyBytes);
+                    if (store.invitation is not null && history.Any(record => record.DeniesToken(store.invitation.Token)) ||
+                        File.Exists(store.FinalizingPath) || Directory.Exists(store.FinalizingPath) ||
+                        File.Exists(store.RecoveryPromotionPath) || Directory.Exists(store.RecoveryPromotionPath))
+                    { Volatile.Write(ref store.unsafePromotion, 1); return store; }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or InvalidDataException or ArgumentException)
+            { Volatile.Write(ref store.unsafePromotion, 1); return store; }
+#endif
             try
             {
                 await store.ResumeFinalizationLockedAsync(ct).ConfigureAwait(false);
@@ -77,7 +126,17 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
             }
             return store;
         }
-        catch { await lease.DisposeAsync(); throw; }
+        catch
+        {
+            try { await lease.DisposeAsync(); }
+            finally
+            {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+                store.researchDirectoryLease?.Dispose(); store.researchDirectoryLease = null;
+#endif
+            }
+            throw;
+        }
     }
 
     public MultiPeerInvitation? Get()
@@ -89,6 +148,11 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
             if ((revision & 1) != 0) continue;
             var current = Volatile.Read(ref invitation);
             InvitationReadCheckpointForTesting?.Invoke();
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            if (Volatile.Read(ref pendingPreviousRotation) is not null) throw new PairingRecoveryRequiredException();
+            RejectLocalRevocationMarker();
+            RejectResearchHistoryGet(current);
+#endif
             RejectLinks(RecoveryPromotionPath);
             if (Volatile.Read(ref unsafePromotion) != 0 || Volatile.Read(ref unfinishedPromotion) != 0 ||
                 File.Exists(RecoveryPromotionPath) || Directory.Exists(RecoveryPromotionPath))
@@ -117,6 +181,9 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryTokenLockedAsync(value.Token, ct).ConfigureAwait(false);
+#endif
             // A pending exchange preserves its reviewed active baseline until it is
             // either safely abandoned before READY or resolved by authenticated recovery.
             RejectExistingPendingForManualSave();
@@ -152,7 +219,20 @@ public sealed partial class PeerInvitationStore : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await gate.WaitAsync();
-        try { if (!disposed) { disposed = true; SetInvitation(null); await lease.DisposeAsync(); } }
+        try
+        {
+            if (!disposed)
+            {
+                disposed = true; SetInvitation(null);
+                try { await lease.DisposeAsync(); }
+                finally
+                {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+                    researchDirectoryLease?.Dispose(); researchDirectoryLease = null;
+#endif
+                }
+            }
+        }
         finally { gate.Release(); }
     }
 }

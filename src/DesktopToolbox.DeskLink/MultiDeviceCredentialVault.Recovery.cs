@@ -13,7 +13,8 @@ public enum PairingRecoveryPhase
     AppliedCleanup,
     AbortedCleanup,
     CompletedAwaitingHost,
-    EvidenceProblem
+    EvidenceProblem,
+    RevokedCleanup
 }
 
 /// <summary>A non-secret view issued by the store that read the protected evidence.</summary>
@@ -52,6 +53,13 @@ public sealed class PairingRecoveryStatus
             CryptographicOperations.FixedTimeEquals(markerDigest, other.markerDigest));
     internal bool MatchesAbortedCleanup(PairingRecoveryStatus other) => ReferenceEquals(owner, other.owner) &&
         Phase == PairingRecoveryPhase.AbortedCleanup && other.Phase == PairingRecoveryPhase.AbortedCleanup &&
+        transactionId != Guid.Empty && transactionId == other.transactionId && stageId == other.stageId &&
+        pendingDigest is not null && other.pendingDigest is not null &&
+        CryptographicOperations.FixedTimeEquals(pendingDigest, other.pendingDigest) &&
+        (markerDigest is null ? other.markerDigest is null : other.markerDigest is not null &&
+            CryptographicOperations.FixedTimeEquals(markerDigest, other.markerDigest));
+    internal bool MatchesRevokedCleanup(PairingRecoveryStatus other) => ReferenceEquals(owner, other.owner) &&
+        Phase == PairingRecoveryPhase.RevokedCleanup && other.Phase == PairingRecoveryPhase.RevokedCleanup &&
         transactionId != Guid.Empty && transactionId == other.transactionId && stageId == other.stageId &&
         pendingDigest is not null && other.pendingDigest is not null &&
         CryptographicOperations.FixedTimeEquals(pendingDigest, other.pendingDigest) &&
@@ -123,6 +131,12 @@ public sealed partial class MultiDeviceCredentialVault
                 x.OfferNonce == pending.Identity.OfferNonce).ToArray();
             if (!markerExists)
             {
+                if (snapshot.Ciphertext is not null && related.Length == 1 && IsMatchingRevokedRecovery(related[0], pending))
+                {
+                    ValidateFrozenInvitation(pending);
+                    return new(this, PairingRecoveryPhase.RevokedCleanup, pending.Identity.PeerName,
+                        pending.Identity.TransactionId, pending.StageId, SHA256.HashData(snapshot.Ciphertext));
+                }
                 if (snapshot.Ciphertext is not null && related.Length == 1 && related[0].State == "aborted" &&
                     MatchesCommittedRecovery(related[0] with { State = "committed" }, pending))
                     return new(this, PairingRecoveryPhase.AbortedCleanup, pending.Identity.PeerName,
@@ -166,6 +180,9 @@ public sealed partial class MultiDeviceCredentialVault
                 MatchesCommittedRecovery(related[0] with { State = "committed" }, pending))
                 return new(this, PairingRecoveryPhase.AbortedCleanup, pending.Identity.PeerName,
                     pending.Identity.TransactionId, pending.StageId, SHA256.HashData(snapshot.Ciphertext), SHA256.HashData(markerBytes));
+            if (related.Length == 1 && IsMatchingRevokedRecovery(related[0], pending))
+                return new(this, PairingRecoveryPhase.RevokedCleanup, pending.Identity.PeerName,
+                    pending.Identity.TransactionId, pending.StageId, SHA256.HashData(snapshot.Ciphertext), SHA256.HashData(markerBytes));
             if (related.Length != 1 || !MatchesCommittedRecovery(related[0], pending)) return Problem();
             if (related[0].State == "retired")
                 return new(this, PairingRecoveryPhase.AppliedCleanup, pending.Identity.PeerName,
@@ -205,4 +222,8 @@ public sealed partial class MultiDeviceCredentialVault
             transaction.ExpiresAtUtc == identity.ExpiresAtUtc && FixedDigestEquals(transaction.InvitationDigest, frozen.InvitationDigest) &&
             FixedDigestEquals(transaction.CredentialDigest, VaultTokenDigest(pending.Token));
     }
+
+    private bool IsMatchingRevokedRecovery(VaultTransaction transaction, PendingGrantDocument pending) =>
+        transaction.State == "revoked" && MatchesCommittedRecovery(transaction with { State = "committed" }, pending) &&
+        !vaultSnapshot.Devices.Any(device => FixedDigestEquals(VaultTokenDigest(device.Token), transaction.CredentialDigest));
 }

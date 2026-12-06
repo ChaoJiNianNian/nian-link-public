@@ -7,9 +7,11 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')][string]$Version,
     [Parameter(Mandatory)][switch]$TestingOnly,
     [switch]$MultiDeviceTesting,
+    [switch]$DisplayLinkTesting,
     [switch]$DiscoveryTesting,
     [switch]$FilelessTesting,
     [switch]$ManagedRetention,
+    [string]$DevicePackageBuildId,
     [string]$DiscoveryBridge,
     [string]$DiscoveryBridgeSha256
 )
@@ -17,9 +19,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $useManagedRetention = if ($PSBoundParameters.ContainsKey('ManagedRetention')) { [bool]$ManagedRetention } else { [bool]($FilelessTesting -and $DiscoveryTesting) }
 if (-not $TestingOnly) { throw 'This script creates internal test builds only.' }
+if ($DisplayLinkTesting -and -not $MultiDeviceTesting) { throw 'Display link testing requires the multi-device candidate.' }
 if ($FilelessTesting -and -not $DiscoveryTesting) { throw 'Fileless testing requires the discovery candidate.' }
 if ($useManagedRetention -and (-not $FilelessTesting -or -not $DiscoveryTesting)) { throw 'ManagedRetention requires the isolated fileless discovery candidate.' }
 if ($DiscoveryTesting -and $MultiDeviceTesting) { throw 'Candidate modes are mutually exclusive.' }
+if ($DevicePackageBuildId -and (-not $FilelessTesting -or $DevicePackageBuildId -cnotmatch '^[0-9A-F]{64}$')) { throw 'Device package metadata requires an isolated fileless build and uppercase build ID.' }
 if ($DiscoveryTesting -and (!$DiscoveryBridge -or $DiscoveryBridgeSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'Discovery test requires the signed bridge and its exact lowercase SHA-256.' }
 if (-not $DiscoveryTesting -and ($DiscoveryBridge -or $DiscoveryBridgeSha256)) { throw 'Discovery bridge inputs are restricted to the discovery candidate.' }
 $root = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
@@ -96,6 +100,9 @@ try {
         $macFilelessBuildProperties = @(Get-NianDiscoveryBuildProperties -FilelessTesting $true -PairingDiagnostics $false) + @('-p:NianMacReturnResearch=false')
         $cacheLease = Enter-NianFilelessCacheLease -ProjectRoot $root
         $isolatedArtifacts = Get-NianFilelessArtifactCache -ProjectRoot $root -Platform 'mac' -Lease $cacheLease
+    } elseif ($DisplayLinkTesting) {
+        Import-Module (Join-Path $PSScriptRoot 'MacDisplayLinkArtifactCache.psm1') -ErrorAction Stop
+        $isolatedArtifacts = Get-NianMacDisplayLinkArtifactCache -ProjectRoot $root
     } else {
         $isolatedArtifacts = $null
     }
@@ -111,7 +118,9 @@ try {
         $runId = [guid]::NewGuid().ToString('N')
         $output = Start-NianManagedMacFileless -ProjectRoot $root -RunId $runId -Lock $managedLock
     } else {
-        $output = Join-Path $root ('.artifacts/mac-package/test-' + [guid]::NewGuid().ToString('N'))
+        $packageRoot = Join-Path $root $(if ($DisplayLinkTesting) { '.artifacts/mac-display-test' } else { '.artifacts/mac-package' })
+        if ($DisplayLinkTesting -and (Test-Path -LiteralPath $packageRoot) -and @(Get-ChildItem -LiteralPath $packageRoot -Force).Count -ge 2) { throw 'Mac display test package retention is full; preserve and review existing outputs.' }
+        $output = Join-Path $packageRoot ('test-' + [guid]::NewGuid().ToString('N'))
     }
     $parent = Split-Path -Parent $output
     if ((Test-Path -LiteralPath $parent) -and ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked output root refused.' }
@@ -121,17 +130,26 @@ try {
     Push-Location -LiteralPath $root
     try {
         $engineProperties = if ($DiscoveryTesting) { @('-p:PreviewControlEngine=false', '-p:MultiDeviceCandidate=false') } elseif ($MultiDeviceTesting) { @('-p:PreviewControlEngine=false', '-p:MultiDeviceCandidate=true') } else { @('-p:PreviewControlEngine=true', '-p:MultiDeviceCandidate=false') }
+        if ($DisplayLinkTesting) { $engineProperties += '-p:MultiDeviceDisplayTest=true' }
+        if ($DisplayLinkTesting) { $engineProperties += @('-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$isolatedArtifacts") }
         if ($DiscoveryTesting) { $engineProperties += "-p:NianWifiEvidencePinnedSha256=$DiscoveryBridgeSha256" }
         if ($FilelessTesting) { $engineProperties += @('-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$isolatedArtifacts") + $macFilelessBuildProperties }
+        if ($DevicePackageBuildId) { $engineProperties += "-p:NianDevicePackageBuildId=$DevicePackageBuildId" }
         $publishArgs = @('publish', $project, '-c', 'Release', '-r', 'osx-arm64', '--self-contained', 'true', '--output', $publish, '--nologo', '--packages', $PackagesDirectory) + $engineProperties + @('-p:PreviewControlCandidate=false', '-p:NativeInputEngine=false', '-p:NativeInputCandidate=false', '-p:PublishSingleFile=false', '-p:PublishTrimmed=false', '-p:DebugType=None', '-p:DebugSymbols=false', "-p:Version=$Version")
+        if ($FilelessTesting) { $publishArgs += @('--source', $PackagesDirectory, '-p:NuGetAudit=false') }
         if ($FilelessTesting) { Invoke-NianFilelessPublish -Dotnet $Dotnet -PublishArgs $publishArgs -Lease $cacheLease }
         else { & $Dotnet @publishArgs }
         if ($LASTEXITCODE -ne 0) { throw 'Mac cross-publish failed; partial output retained.' }
+        if ($DisplayLinkTesting) {
+            Import-Module (Join-Path $PSScriptRoot 'FilelessBuildMetadata.psm1') -ErrorAction Stop
+            Assert-NianBuildMetadata -Assembly (Join-Path $publish 'NianDeskLink.dll') -Key 'NianDisplayLinkCandidate' -Value 'true'
+        }
         if ($FilelessTesting) {
             Import-Module (Join-Path $PSScriptRoot 'FilelessBuildMetadata.psm1')
             foreach ($check in @(@('NianDeskLink.dll','NianFilelessPairingCandidate'), @('DesktopToolbox.DeskLink.dll','NianFilelessPairingIsolatedTest'))) {
                 Assert-NianBuildMetadata -Assembly (Join-Path $publish $check[0]) -Key $check[1] -Value 'true'
             }
+            if ($DevicePackageBuildId) { Assert-NianBuildMetadata -Assembly (Join-Path $publish 'NianDeskLink.dll') -Key 'NianDevicePackageBuildId' -Value $DevicePackageBuildId }
         }
         foreach ($entry in $evidence.binaries) {
             $destination = Join-Path $publish $entry.name
@@ -150,14 +168,15 @@ try {
             if ($pins.Count -ne 1 -or $pins[0].ConstructorArguments[1].Value -cne $DiscoveryBridgeSha256) { throw 'Published discovery assembly pin does not match the signed bridge.' }
         }
         $python = (Get-Command python -ErrorAction Stop).Source
-        $packageMode = if ($FilelessTesting) { '--fileless-test' } elseif ($DiscoveryTesting) { '--discovery-test' } elseif ($MultiDeviceTesting) { '--multi-device-test' } else { '--preview-control' }
+        $packageMode = if ($FilelessTesting) { '--fileless-test' } elseif ($DiscoveryTesting) { '--discovery-test' } elseif ($DisplayLinkTesting) { '--display-link-test' } elseif ($MultiDeviceTesting) { '--multi-device-test' } else { '--preview-control' }
         $bridgeArguments = if ($DiscoveryTesting) { @('--discovery-bridge-sha256', $DiscoveryBridgeSha256) } else { @() }
-        $assetsArguments = if ($FilelessTesting) { @('--assets-file', (Join-Path $isolatedArtifacts 'obj/NianLink.MacDiscoveryCandidate/project.assets.json')) } else { @() }
+        $assetsArguments = if ($FilelessTesting) { @('--assets-file', (Join-Path $isolatedArtifacts 'obj/NianLink.MacDiscoveryCandidate/project.assets.json')) } elseif ($DisplayLinkTesting) { @('--assets-file', (Join-Path $isolatedArtifacts 'obj/DesktopToolbox.Mac/project.assets.json')) } else { @() }
         [string[]]$managedArguments = if ($useManagedRetention) { '--managed-fileless' } else { @() }
         & $python -B (Join-Path $root 'src/DesktopToolbox.Mac/build/package_app.py') --publish $publish --output $output --version $Version $packageMode --packages-dir $PackagesDirectory @bridgeArguments @assetsArguments @managedArguments
         if ($LASTEXITCODE -ne 0) { throw 'Mac test packaging failed; partial output retained.' }
         Copy-Item -LiteralPath $evidencePath -Destination (Join-Path $output 'native-build-evidence.json')
         $buildStatus = [ordered]@{ testingOnly=$true; multiDevice=[bool]$MultiDeviceTesting; sourceRebuildVerified=$false; macRealDeviceVerified=$false; deskflowIncluded=$false; signed=$false; notarized=$false; nativeEvidenceSha256=(Get-FileHash -LiteralPath $evidencePath -Algorithm SHA256).Hash }
+        if ($DisplayLinkTesting) { $buildStatus['displayLinkTest'] = $true }
         if ($DiscoveryTesting) { $buildStatus['discovery'] = $true }
         if ($FilelessTesting) { $buildStatus['filelessIsolatedTest'] = $true }
         $buildStatus | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'test-build-status.json') -Encoding utf8

@@ -72,7 +72,7 @@ function Get-PolicyContentHash([string]$Path) {
 }
 
 function Get-ManagedModeRoot([string]$ProjectRoot, [string]$Mode) {
-    if ($Mode -cnotin @('discovery','fileless','diagnostics')) { throw 'Unknown managed discovery mode.' }
+    if ($Mode -cnotin @('discovery','fileless','fileless-peer','diagnostics')) { throw 'Unknown managed discovery mode.' }
     $root = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Project root is missing.' }
     $target = [IO.Path]::GetFullPath((Join-Path $root ('.artifacts/discovery-portable-managed/' + $Mode)))
@@ -95,6 +95,7 @@ function Get-ManagedArchiveName([string]$Mode) {
     switch -CaseSensitive ($Mode) {
         'discovery' { return 'NianLink-discovery-portable-windows-internal-test.zip' }
         'fileless' { return 'NianLink-fileless-portable-windows-internal-test.zip' }
+        'fileless-peer' { return 'NianLink-fileless-portable-windows-internal-test.zip' }
         'diagnostics' { return 'NianLink-fileless-diagnostics-windows-internal-test.zip' }
         default { throw 'Unknown managed discovery mode.' }
     }
@@ -248,7 +249,7 @@ function Get-ManagedIndex([string]$Root, [string]$Mode, [bool]$AllowMissingPrevi
 function Clear-NianManagedMissingPrevious {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot,
-          [Parameter(Mandatory)][ValidateSet('discovery','fileless','diagnostics')][string]$Mode,
+          [Parameter(Mandatory)][ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$Mode,
           [Parameter(Mandatory)]$Lock)
     Assert-ManagedLock $Lock $ProjectRoot
     $root = Get-ManagedModeRoot $ProjectRoot $Mode
@@ -265,7 +266,7 @@ function Clear-NianManagedMissingPrevious {
 function Clear-NianManagedMissingPending {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot,
-          [Parameter(Mandatory)][ValidateSet('discovery','fileless','diagnostics')][string]$Mode,
+          [Parameter(Mandatory)][ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$Mode,
           [Parameter(Mandatory)]$Lock)
     Assert-ManagedLock $Lock $ProjectRoot
     $root = Get-ManagedModeRoot $ProjectRoot $Mode
@@ -282,7 +283,7 @@ function Clear-NianManagedMissingPending {
 function Start-NianManagedDiscovery {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot,
-          [Parameter(Mandatory)][ValidateSet('discovery','fileless','diagnostics')][string]$Mode,
+          [Parameter(Mandatory)][ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$Mode,
           [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
           [Parameter(Mandatory)]$Lock)
     Assert-ManagedLock $Lock $ProjectRoot
@@ -310,7 +311,7 @@ function Start-NianManagedDiscovery {
 function Complete-NianManagedDiscovery {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ProjectRoot,
-          [Parameter(Mandatory)][ValidateSet('discovery','fileless','diagnostics')][string]$Mode,
+          [Parameter(Mandatory)][ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$Mode,
           [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
           [Parameter(Mandatory)]$Lock)
     Assert-ManagedLock $Lock $ProjectRoot

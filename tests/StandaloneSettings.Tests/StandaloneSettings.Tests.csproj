@@ -11,6 +11,15 @@
     <Compile Include="../../src/NianLink.MultiDevice/MultiDeviceDisplaySelection.cs" Link="MultiDeviceDisplaySelection.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/CandidatePathPolicy.cs" Link="CandidatePathPolicy.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/BetaPathPolicy.cs" Link="BetaPathPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/ProductPathPolicy.cs" Link="ProductPathPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/ProductInstanceLease.cs" Link="ProductInstanceLease.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/ProductSessionLease.cs" Link="ProductSessionLease.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/AutoConnectionPolicy.cs" Link="AutoConnectionPolicy.cs" />
+    <Compile Include="../TestSupport/SyntheticWorkDirectory.cs" Link="SyntheticWorkDirectory.cs" />
+    <ProjectReference Include="../../src/DesktopToolbox.Core/DesktopToolbox.Core.csproj" />
+    <AssemblyMetadata Include="NianSyntheticWorkRoot" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../.work'))" />
+    <Compile Include="../../src/NianLink.MultiDevice/DisplayLinkPathPolicy.cs" Link="DisplayLinkPathPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/DisplayPortableLaunchPolicy.cs" Link="DisplayPortableLaunchPolicy.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/DiscoveryVolumePolicy.cs" Link="DiscoveryVolumePolicy.cs" />
     <Compile Include="../../src/NianLink.Windows/DisplayDetectionCoordinator.cs" Link="DisplayDetectionCoordinator.cs" />
     <Compile Include="../../src/NianLink.Windows/DisplayMappingGuard.cs" Link="DisplayMappingGuard.cs" />

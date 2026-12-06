@@ -73,7 +73,7 @@ public sealed partial class MacCollaborationControl : MacWebViewHost, IDisposabl
             canSwitchWindows = link.CanReturnToWindows, canSwitchMac = link.CanSwitch,
             keyboardSharingRunning = link.IsSharingRunning, keyboardSharingConnected = link.IsInputConnected,
             keyboardCanStart = link.CanStart, keyboardCanStop = link.CanStop,
-            keyboardSharingMessage = multi && link.ErrorMessage.Length > 0 ? link.ErrorMessage : link.IsInputConnected ? "键鼠已连接" : link.IsSharingRunning ? "等待键鼠连接" : "键鼠共享未启动",
+            keyboardSharingMessage = link.IsInputConnected ? "键鼠已连接" : link.IsSharingRunning ? "等待键鼠连接" : "键鼠共享未启动",
             previewEnabled = settings.PreviewEnabled, previewRefreshSeconds = settings.PreviewRefreshSeconds, preview = frame,
             clipboardEnabled = settings.ClipboardEnabled,
             clipboardMessage = !settings.ClipboardEnabled ? "开启后，另一边可直接粘贴新复制的文字和链接。" : state.ClipboardError ?? (state.RemoteClipboardEnabled ? "两端已开启，新复制的文字和链接会自动互通。" : "请在 Windows 开启剪贴板互通。"),
@@ -140,6 +140,13 @@ public sealed partial class MacCollaborationControl : MacWebViewHost, IDisposabl
         {
             placementRestored = true;
             if (settings.WindowX is { } x && settings.WindowY is { } y) owner.Position = new PixelPoint(x, y);
+            else if (owner.Screens.ScreenFromWindow(owner) is { } first)
+            {
+                // First run: dock the widget near the top-right corner instead of over the main window.
+                var firstArea = first.WorkingArea;
+                var firstWidth = (int)((owner.Width > 0 ? owner.Width : 398) * first.Scaling);
+                owner.Position = new PixelPoint(firstArea.Right - firstWidth - (int)(24 * first.Scaling), firstArea.Y + (int)(24 * first.Scaling));
+            }
         }
         if (moving || owner.Screens.ScreenFromWindow(owner) is not { } screen) return;
         var area = screen.WorkingArea; var width = (int)(owner.Width * screen.Scaling); var height = (int)(owner.Height * screen.Scaling);

@@ -23,6 +23,8 @@ internal static partial class Program
     private static bool previewRendering;
     private static bool deskflowPreviewRendering;
     private static bool livePreviewRendering;
+    private static bool multiDeviceRender;
+    private static string multiDevicePage = "设备";
     [DllImport("libDeskLinkWeb.dylib", CallingConvention=CallingConvention.Cdecl)] private static extern void nian_web_snapshot(IntPtr view,[MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     [DllImport("libDeskLinkWeb.dylib", CallingConvention=CallingConvention.Cdecl)] private static extern int nian_web_is_attached(IntPtr view);
     [DllImport("libDeskLinkWeb.dylib", CallingConvention=CallingConvention.Cdecl)] private static extern int nian_web_is_visible(IntPtr view);
@@ -33,7 +35,9 @@ internal static partial class Program
         previewRendering=args.Length==2 && args[0]=="--preview-render";
         deskflowPreviewRendering=args.Length==2 && args[0]=="--deskflow-preview-render";
         livePreviewRendering=args.Length==2 && args[0]=="--live-preview-render";
-        var target=mainWindowRegression||geometryRegression||previewRendering||deskflowPreviewRendering||livePreviewRendering?args[1]:args.Length==1?args[0]:"";
+        multiDeviceRender=args.Length>=2 && args[0]=="--multi-device";
+        if(multiDeviceRender && args.Length>2) multiDevicePage=args[2];
+        var target=mainWindowRegression||geometryRegression||previewRendering||deskflowPreviewRendering||livePreviewRendering||multiDeviceRender?args[1]:args.Length==1?args[0]:"";
         if (!Path.IsPathFullyQualified(target)) throw new ArgumentException("Provide [--main-window|--geometry|--preview-render|--deskflow-preview-render|--live-preview-render] absolute-owned-cache-output-path.");
         output=target; if(!Path.GetRelativePath(AppContext.BaseDirectory,output).StartsWith("..",StringComparison.Ordinal) && File.Exists(output))File.Delete(output);
         AppBuilder.Configure<TestApplication>().UsePlatformDetect().With(new MacOSPlatformOptions { ShowInDock = false }).StartWithClassicDesktopLifetime([],ShutdownMode.OnExplicitShutdown);
@@ -48,7 +52,7 @@ internal static partial class Program
         public override void OnFrameworkInitializationCompleted()
         {
             base.OnFrameworkInitializationCompleted();
-            Dispatcher.UIThread.Post(async ()=>{var lifetime=(IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;if(livePreviewRendering)await RunLivePreviewRenderAsync(lifetime);else if(deskflowPreviewRendering)await RunDeskflowPreviewRenderAsync(lifetime);else if(previewRendering)await RunPreviewRenderAsync(lifetime);else if(geometryRegression)await RunGeometryAsync(lifetime);else if(mainWindowRegression)await RunMainWindowAsync(lifetime);else await RunAsync(lifetime);});
+            Dispatcher.UIThread.Post(async ()=>{var lifetime=(IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;if(multiDeviceRender)await RunMultiDeviceRenderAsync(lifetime);else if(livePreviewRendering)await RunLivePreviewRenderAsync(lifetime);else if(deskflowPreviewRendering)await RunDeskflowPreviewRenderAsync(lifetime);else if(previewRendering)await RunPreviewRenderAsync(lifetime);else if(geometryRegression)await RunGeometryAsync(lifetime);else if(mainWindowRegression)await RunMainWindowAsync(lifetime);else await RunAsync(lifetime);});
         }
     }
     private static async Task RunAsync(IClassicDesktopStyleApplicationLifetime application)

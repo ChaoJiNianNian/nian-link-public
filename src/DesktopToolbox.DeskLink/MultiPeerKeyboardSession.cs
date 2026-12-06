@@ -8,6 +8,9 @@ namespace DesktopToolbox.DeskLink;
 /// identities must come from verified build materials and user-approved trust.
 /// </summary>
 public sealed class MultiPeerKeyboardSession : IMultiPeerKeyboard, IMultiPeerKeyboardFocusEvents
+#if NIAN_EDGE_RESEARCH && DISPLAY_LINK_CANDIDATE
+    , IEdgeCapabilityResearch
+#endif
 {
     // Hash of the isolated 0001+0002+0003+0004 Windows candidate. Release
     // packaging must update this from the audited engine it actually ships.
@@ -26,20 +29,30 @@ public sealed class MultiPeerKeyboardSession : IMultiPeerKeyboard, IMultiPeerKey
     public MultiPeerKeyboardSession(string enginePath, string expectedHash, string profile,
         string localName, IReadOnlyCollection<TrustedDeviceIdentity> peers,
         DeskflowSessionDependencies? dependencies = null)
-        : this(enginePath, expectedHash, profile, localName, peers, null, dependencies) { }
+        : this(enginePath, expectedHash, profile, localName, peers, null, dependencies, false) { }
+
+    public MultiPeerKeyboardSession(string enginePath, string expectedHash, string profile,
+        string localName, IReadOnlyCollection<TrustedDeviceIdentity> peers,
+        DeskflowSessionDependencies? dependencies, bool enableEdgeSwitching)
+        : this(enginePath, expectedHash, profile, localName, peers, null, dependencies, enableEdgeSwitching) { }
 
     public static MultiPeerKeyboardSession CreateForLan(string enginePath, string expectedHash, string profile,
         string localName, IReadOnlyCollection<TrustedDeviceIdentity> peers, VerifiedLanBinding binding,
-        DeskflowSessionDependencies? dependencies = null)
+        DeskflowSessionDependencies? dependencies = null) =>
+        CreateForLan(enginePath, expectedHash, profile, localName, peers, binding, dependencies, false);
+
+    public static MultiPeerKeyboardSession CreateForLan(string enginePath, string expectedHash, string profile,
+        string localName, IReadOnlyCollection<TrustedDeviceIdentity> peers, VerifiedLanBinding binding,
+        DeskflowSessionDependencies? dependencies, bool enableEdgeSwitching)
     {
         if (!DeskLinkFingerprint.Matches(expectedHash, ExperimentalEngineSha256))
             throw new InvalidDataException("This engine is not the audited multi-device candidate.");
-        return new(enginePath, expectedHash, profile, localName, peers, binding ?? throw new ArgumentNullException(nameof(binding)), dependencies);
+        return new(enginePath, expectedHash, profile, localName, peers, binding ?? throw new ArgumentNullException(nameof(binding)), dependencies, enableEdgeSwitching);
     }
 
     private MultiPeerKeyboardSession(string enginePath, string expectedHash, string profile,
         string localName, IReadOnlyCollection<TrustedDeviceIdentity> peers, VerifiedLanBinding? binding,
-        DeskflowSessionDependencies? dependencies)
+        DeskflowSessionDependencies? dependencies, bool enableEdgeSwitching)
     {
         ArgumentNullException.ThrowIfNull(peers);
         if (peers.Count is < 1 or > MultiDeviceCredentials.MaximumPeers)
@@ -57,7 +70,8 @@ public sealed class MultiPeerKeyboardSession : IMultiPeerKeyboard, IMultiPeerKey
         {
             EnginePath = this.enginePath, ProfileDirectory = this.profile, LocalName = localName,
             RemoteName = this.peers[0].Name, AdditionalRemoteNames = this.peers.Skip(1).Select(x => x.Name).ToArray(),
-            Role = DeskLinkRole.Server, UseNativeControl = true, ClipboardEnabled = false,
+            Role = DeskLinkRole.Server, UseNativeControl = true, ClipboardEnabled = false, EnableEdgeSwitching = enableEdgeSwitching,
+            ReturnHotkey = DeskLinkHotkeys.Current.ReturnCombination, SwitchHotkey = DeskLinkHotkeys.Current.SwitchCombination,
             AdvancedSettings = new Dictionary<string, string> { ["core/interface"] = binding?.Address.ToString() ?? "127.0.0.1" }
         };
         session = new DeskflowSession(options, dependencies, bindingPath);
@@ -97,6 +111,10 @@ public sealed class MultiPeerKeyboardSession : IMultiPeerKeyboard, IMultiPeerKey
     }
 
     public Task<DeskLinkState> GetStateAsync(CancellationToken ct = default) => session.GetStateAsync(ct);
+#if NIAN_EDGE_RESEARCH && DISPLAY_LINK_CANDIDATE
+    Task<EdgeCapabilityReadEvidence> IEdgeCapabilityResearch.GetEdgeCapabilitiesForResearchAsync(CancellationToken ct) =>
+        session.CaptureEdgeCapabilitiesForResearchAsync(ct);
+#endif
 
     public bool OwnsLiveProcess(int processId) => session.OwnsLiveProcess(processId);
 

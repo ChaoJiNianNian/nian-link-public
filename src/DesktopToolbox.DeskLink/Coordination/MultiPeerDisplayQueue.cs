@@ -17,6 +17,18 @@ public sealed class MultiPeerDisplayQueue
     public MultiPeerDisplayQueue(Func<DateTimeOffset>? now = null) => this.now = now ?? (() => DateTimeOffset.UtcNow);
     public bool HasUnresolvedCommand { get { lock (gate) return pending is not null; } }
 
+    // Receipt evidence only: this does not prove the physical screen state.
+    internal string InspectReceipt(Guid id)
+    {
+        lock (gate)
+        {
+            if (id == Guid.Empty) return "unknown";
+            if (completed.ContainsKey(id)) return "acknowledged";
+            if (pending?.Request.Id != id) return "unknown";
+            return pending.Delivered ? "deliveredUnknown" : "notDelivered";
+        }
+    }
+
     public Task<DisplaySwitchOutcome> Enqueue(MultiPeerDisplayRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

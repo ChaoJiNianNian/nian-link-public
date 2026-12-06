@@ -1,94 +1,72 @@
-<p align="center">
-  <img src="assets/brand/nian-link-logo-approved.png" width="96" alt="年年互联标志">
-</p>
+# 年年互联 / Nian Link
 
-<h1 align="center">年年互联 · Nian Link</h1>
+> 一套键鼠，两台电脑。Windows / macOS 局域网多设备协同：共享键鼠、预览画面、互传文件。
 
-<p align="center"><strong>让同一局域网里的电脑，更轻松地一起工作。</strong></p>
-<p align="center">一套键鼠切换设备 · 按需查看画面 · 传递文字与文件</p>
-<p align="center">Windows 主控 &nbsp;•&nbsp; Windows / Apple 芯片 Mac 被控 &nbsp;•&nbsp; 可信局域网</p>
+[English](README.en.md) · [安装与使用](docs/USER-GUIDE.md) · [构建说明](docs/BUILDING.md) · [参与贡献](CONTRIBUTING.md) · [第三方组件](THIRD-PARTY-NOTICES.md)
 
-[使用教程](docs/使用说明.md) · [功能详解](docs/功能详解.md) · [项目进度](docs/项目进度.md) · [构建与测试](docs/构建与测试.md) · [English](README.en.md)
+![状态](https://img.shields.io/badge/status-experimental-orange)
+![许可](https://img.shields.io/badge/license-GPL--2.0--only-blue)
+![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 
-> **项目状态：内部开发与源码审查。** 本仓库包含源码、文档和界面示例，尚无完整验收的通用安装包。Windows 双机与 Windows–Mac 曾分别使用不同测试候选完成配对和键鼠切换；当前归还浮窗存在竞态反例，真实断网、干净设备安装及完整第三方发行许可仍需验收。不要将历史实测等同于最新版本通过验证。
+**开发中 / 内测：多设备候选版本 0.3.2。** 不提供正式安装包，不承诺稳定、自动重连或无人值守访问。当前安装包未签名，Mac 端未公证；第三方许可和对应源码审查尚未完成。
 
-[测试版使用与已知问题](docs/多设备测试版使用与已知问题-发布准备.md) · [开发技能树（下载后本地打开）](docs/进度技能树/index.html) · [Windows 测试入口说明](docs/Windows测试版独立入口方案.md)
+## 能做什么
 
-## 这是什么？
+- **键鼠共享**：一台 Windows 主控，最多 4 台 Windows / macOS 被控（同一局域网）；临时交接控制权后可归还，被控端保持本机操作。
+- **画面预览**：主控/被控双向查看对方画面，支持小窗与独立窗口、手动开关与刷新频率。
+- **文件互传**：拖拽发送、共享文件夹、收件目录。
+- **剪贴板**：只同步文字与链接，不同步图片。
+- **显示器切源**：一对一场景下按 DDC/CI 能力切换共用显示器输入（需硬件支持）。
+- **无线顺畅模式（Mac）**：减少 AWDL 无线干扰导致的鼠标卡顿；首次开启需一次系统授权，之后可即时开关。
 
-年年互联是一款面向**可信局域网**的多设备协作项目。Windows 电脑作为主控，连接另一台 Windows 电脑或 Apple 芯片 Mac 后，可以在设备之间切换键鼠、按授权查看对方画面，并传递文字和文件。
-
-它适合需要在身边多台电脑之间协作的场景：例如在笔记本上选择台式机，或在 Windows 与 Mac 之间切换操作。项目仍在开发，具体能力和限制见下方状态说明。
+多设备候选以一台 Windows 为主控；目前只在两台被控同时在线的情况下做过实测，四台同时在线尚未验收。不提供互联网穿透或无人值守远程访问。
 
 ## 界面预览
 
-![Windows 主控设备页面，合成设备示例](docs/screenshots/windows-devices.png)
+以下截图来自隔离测试界面渲染，使用合成设备、状态和资料，**不是真实连接或正式版截图**。Windows 图由 WPF 测试夹具生成；Mac 图由 Avalonia Headless 生成，**不是 Mac 真机截图**。详见 [图片来源与核查范围](docs/screenshots/README.md)。
 
-*Windows 主控设备页：设备卡片、状态和常用操作。图中设备与数据均为合成示例。*
-
-<details>
-<summary>查看更多 Windows 与 Mac 界面（7 张）</summary>
-
-**Windows：画面权限与被控设备**
-
-| 画面权限 | 被控设备 |
+| Windows 主控：设备 | Windows 主控：画面权限 |
 | --- | --- |
-| ![Windows 主控画面权限页面](docs/screenshots/windows-screen.png) | ![Windows 被控设备页面](docs/screenshots/windows-controlled.png) |
+| ![Windows 主控设备页面，合成设备示例](docs/screenshots/windows-devices.png) | ![Windows 主控画面权限页面](docs/screenshots/windows-screen.png) |
 
-**Mac 被控：设备、发现与画面**
-
-| 设备 | 发现与配对 |
+| Windows 被控：本机与主控 | Mac 被控：本机与主控 |
 | --- | --- |
-| ![Mac 被控设备页面，Headless 渲染](docs/screenshots/mac-devices.png) | ![Mac 发现与配对页面，Headless 渲染](docs/screenshots/mac-discovery.png) |
+| ![Windows 被控设备页面](docs/screenshots/windows-controlled.png) | ![Mac 被控设备页面，Headless 渲染](docs/screenshots/mac-devices.png) |
 
-| 画面权限 | 键鼠共享 |
+| Mac：发现与配对 | Mac：画面权限 |
 | --- | --- |
-| ![Mac 画面权限页面，Headless 渲染](docs/screenshots/mac-screen.png) | ![Mac 键鼠共享页面，Headless 渲染](docs/screenshots/mac-keyboard.png) |
+| ![Mac 发现与配对页面，Headless 渲染](docs/screenshots/mac-discovery.png) | ![Mac 画面权限页面，Headless 渲染](docs/screenshots/mac-screen.png) |
 
-![Mac 文件与文字页面，Headless 渲染](docs/screenshots/mac-files.png)
-
-</details>
-
-以上是隔离测试环境生成的界面图，并非真实连接或正式版截图。Windows 图由 WPF 测试夹具生成；Mac 图由 Avalonia Headless 在 Windows 上生成，**不是 Mac 真机截图**。Mac 夹具在前五页生成后，“设置与权限”窗口宽度检查失败，因此不能视为完整界面测试通过。[图片来源与核查范围 →](docs/screenshots/README.md)
-
-## 能做什么？
-
-| 功能 | 当前能力与验证范围 |
+| Mac：键鼠共享 | Mac：文件与文字 |
 | --- | --- |
-| **局域网发现与免文件配对** | 被控设备主动开放 30 秒供发现。双方核对完整指纹并确认，无需传递配对 JSON。Windows 双机和 Windows–Mac 历史候选各实测一次。 |
-| **键鼠共享** | Windows 主控选择设备并切换操作，可通过界面或界面提示的快捷键归还。上述两种设备组合曾分别实测一次。 |
-| **画面预览与操作** | “查看对方画面”和“允许对方看我的画面”分别授权，可在放大预览中操作。Mac 历史候选曾实测画面操作和归还。 |
-| **文字与文件** | 支持文字、链接剪贴板及单独的文件传输；授权后可访问主控共享文件夹。图片或截图的剪贴板互传尚不支持；图片作为普通文件传输仍需在对应候选验证。 |
-| **设备管理** | 查看设备卡片与连接状态，设置本地显示名；可配置最多四台被控设备，四台并发尚未验收。 |
+| ![Mac 键鼠共享页面，Headless 渲染](docs/screenshots/mac-keyboard.png) | ![Mac 文件与文字页面，Headless 渲染](docs/screenshots/mac-files.png) |
 
-**如何理解这些状态：**“曾实测”指历史测试候选及当时的设备，不能等同最新源码已经通过完整验收。断线自动恢复、仅键鼠应急归还、浮窗并发处理和共用显示器自动切屏仍未完成或未验收。[查看详细功能与限制 →](docs/功能详解.md)
+## 技术栈
 
-## 如何使用？
+- Windows 主控 / 被控：.NET 10 + WPF（多设备候选经 `NianLink.DiscoveryPortable` 打包）。
+- macOS 被控：.NET 10 + Avalonia 12。
+- 键鼠核心：[Deskflow](https://github.com/deskflow/deskflow)（GPL-2.0）；自有托管层负责配对、加密通道、文件/剪贴板/画面消息与状态展示。
+- 测试：xUnit 托管测试、Python 仓库自检脚本、Avalonia Headless 界面渲染与截图对比。
 
-如果已有独立测试版，可以按照以下流程体验。请使用独立测试资料，保留现用程序和原有配对资料：
+## 快速开始
 
-1. **准备设备。** 两台设备连接同一可信局域网；Windows 选择主控，另一台选择 Windows 被控或 Mac 被控。
-2. **发现设备。** 主控选择当前活动网络并点击“准备主控”；被控端选择活动网络，开启“允许被发现 30 秒”；主控扫描并发起安全配对。
-3. **核对身份。** 双方逐字对照完整的对方设备键鼠指纹与主控控制通道指纹，两项均一致后分别确认。扫描结果和设备名称本身不能证明身份。
-4. **建立连接。** 如主控共享尚未启动，按提示启动；被控端按提示开始连接。首次键鼠连接如再次提示指纹，先与主控显示的完整指纹核对一致，再确认。
-5. **开始协作。** 在主控设备页选择目标，使用键鼠、画面或文件功能；结束操作后按界面提示归还键鼠。画面的查看与分享需要分别开启。
+- 使用与配对流程：[安装与使用](docs/USER-GUIDE.md)、[功能详解](docs/功能详解.md)。
+- 从源码构建：[构建说明](docs/BUILDING.md)；需要 .NET 10 SDK，Mac 端需要 macOS 14+ 与 Xcode Command Line Tools，原生预览/显示桥组件需另行准备。
+- 仓库自检：托管测试、界面渲染检查与公开源码检查脚本见 `tests/` 与 `scripts/`。
 
-Mac 测试候选面向 Apple 芯片、macOS 14 或更新版本，需要 Python 3 和 Deskflow；根据系统提示授予本地网络、辅助功能或屏幕录制权限。Mac 重启多设备连接后，分享画面需要重新允许。Mac 测试包尚未公证。详细步骤、权限与排错请看[使用教程](docs/使用说明.md)。
+首次配对需两端用户核对设备指纹并确认；macOS 的辅助功能和屏幕录制权限需由用户本人授予。配对文件包含凭据，请勿公开或随源码提交。
 
-设备间局域网仍可通信时，互联网断开与局域网断开是不同情况；如果设备之间的局域网断开，连接会受影响，当前不能承诺自动恢复。
+## 项目状态与限制
 
-## 文档导航
+- 三端 0.3.2 候选已完成 UI 复刻与 Mac 被控端逐页修复（状态胶囊、发现的设备列表、真实连接信息、无线顺畅模式）。
+- 多设备正式安装包、干净设备安装、断线/应急归还、四台被控同时在线仍未完整验收。
+- 旧工具箱的验收记录只证明旧版在特定设备上的表现，不能代替本独立版的自动检查、干净环境构建或双机验收。
 
-| 你想了解 | 文档 |
-| --- | --- |
-| 从连接到日常使用 | [使用教程](docs/使用说明.md) · [功能详解与限制](docs/功能详解.md) |
-| 完成了什么、接下来做什么 | [项目进度与技能树](docs/项目进度.md) |
-| 从源码构建及测试 | [构建与测试状态](docs/构建与测试.md) · [Windows 原生源码构建](docs/Windows原生源码干净构建.md) |
-| 界面图片如何生成 | [截图来源与核查范围](docs/screenshots/README.md) |
-| 开源许可与发行准备 | [许可与发布状态](docs/许可与发布状态.md) · [第三方组件审查](THIRD-PARTY-REVIEW.md) |
+## 开源与许可
 
-## 许可与隐私
+项目自有且有权许可的代码采用 [GPL-2.0-only](LICENSE)；适用范围见 [许可说明](LICENSE-NOTICE.md)。Deskflow 等第三方组件保留各自的版权、许可证和例外，候选清单见 [第三方组件说明草案](THIRD-PARTY-NOTICES.md)。对应源码、依赖兼容性和内容权属仍需核验；当前不能声称发行许可审查已经完成。
 
-项目中贡献者有权许可的自有代码采用 [GPL-2.0-only](LICENSE)；第三方组件保留各自版权、许可与适用例外。最终发行载荷、对应源码及分发义务仍需逐项核验，详见[许可说明](LICENSE-NOTICE.md)和[第三方通知](THIRD-PARTY-NOTICES.md)。
+## 进度与参与
 
-配对凭证、私钥、令牌、真实用户资料和设备地址不应提交到仓库。
+- [开源准备计划](docs/开源准备计划.md)
+- [参与贡献](CONTRIBUTING.md)

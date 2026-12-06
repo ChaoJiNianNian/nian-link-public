@@ -9,6 +9,8 @@ import hashlib
 import json
 import plistlib
 import re
+import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,9 +30,9 @@ class MacPackageIdentityTests(unittest.TestCase):
         # behavior require separate macOS native tests.
         with (ROOT / 'src/DesktopToolbox.Mac/Assets/Info.plist').open('rb') as stream:
             original = plistlib.load(stream)
-        modes = ({}, {'multi_device_test': True}, {'discovery_test': True}, {'fileless_test': True})
+        modes = ({}, {'multi_device_test': True}, {'display_link_test': True}, {'discovery_test': True}, {'fileless_test': True})
         packaged = {package.bundle_identity(original, **mode)['CFBundleIdentifier'] for mode in modes}
-        self.assertEqual(packaged, {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test',
+        self.assertEqual(packaged, {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test', 'com.niannian.nianlink.display-link-test',
                                     'com.niannian.nianlink.discovery-test', 'com.niannian.nianlink.fileless-test'})
         swift = (ROOT / 'src/DesktopToolbox.Mac/Native/RealtimeCapture.swift').read_text(encoding='utf-8')
         match = re.search(r'static let ownBundles:\s*Set<String>\s*=\s*(\[[^\]]*\])', swift, re.DOTALL)
@@ -49,6 +51,21 @@ class MacPackageIdentityTests(unittest.TestCase):
         self.assertEqual(candidate['CFBundleIdentifier'], 'com.niannian.nianlink.multidevice-test')
         self.assertTrue(candidate['NSLocalNetworkUsageDescription'].strip())
         self.assertEqual(candidate['NSLocalNetworkUsageDescription'], original['NSLocalNetworkUsageDescription'])
+
+    def test_display_link_candidate_has_distinct_identity_and_rejects_mixed_modes(self):
+        original = {'CFBundleIdentifier': 'com.niannian.nianlink'}
+        candidate = package.bundle_identity(original, display_link_test=True)
+        self.assertEqual('com.niannian.nianlink.display-link-test', candidate['CFBundleIdentifier'])
+        self.assertNotEqual(package.bundle_identity(original, multi_device_test=True)['CFBundleIdentifier'], candidate['CFBundleIdentifier'])
+        with self.assertRaises(ValueError):
+            package.bundle_identity(original, display_link_test=True, multi_device_test=True)
+
+    def test_display_link_packaging_requires_its_isolated_restore_graph(self):
+        script = ROOT / 'src/DesktopToolbox.Mac/build/package_app.py'
+        result = subprocess.run([sys.executable, str(script), '--publish', 'ignored', '--output', 'ignored',
+                                 '--version', '0.0.1', '--display-link-test'], capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('requires an isolated restore graph', result.stderr)
 
     def test_multidevice_candidate_has_its_own_payload_uuid(self):
         with tempfile.TemporaryDirectory() as folder:

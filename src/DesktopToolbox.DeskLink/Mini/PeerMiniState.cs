@@ -5,7 +5,7 @@ namespace DesktopToolbox.App.DeskLink;
 /// <summary>Maps one paired client and its host to the existing mini window without inventing focus.</summary>
 public static class PeerMiniState
 {
-    public static MiniCollaborationSnapshot Create(string local, string host, DeskLinkState keyboard, bool dataConnected)
+    public static MiniCollaborationSnapshot Create(string local, string host, DeskLinkState keyboard, bool dataConnected, Func<string, string>? displayName = null)
     {
         DeskflowProfile.ValidateName(local);
         DeskflowProfile.ValidateName(host);
@@ -21,7 +21,7 @@ public static class PeerMiniState
         return new MiniCollaborationSnapshot
         {
             MultiDeviceMode = true,
-            Devices = [new MiniDevice(host, "主控 · " + host)],
+            Devices = [new MiniDevice(host, displayName?.Invoke(host) ?? "主控 · " + host)],
             SelectedDevice = host,
             LocalDeviceName = local,
             SharedFolderIsRemote = true,

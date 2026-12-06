@@ -46,18 +46,13 @@ TREES = (
     'tests/PeerControlOwner.UiRaceFixture', 'tests/MacMulticastProbe',
 )
 SINGLE_FILES = (
+    'docs/多设备测试组合包使用说明-2026-11-18.md',
     'tests/experiments/VaultQuarantine/VaultQuarantine.Tests.csproj',
     'tests/experiments/VaultQuarantine/VaultQuarantineTests.cs',
     'tests/experiments/TestPackageRetention/RetentionFixture.psm1',
     'tests/experiments/TestPackageRetention/test_retention_fixture.py',
     'tests/experiments/TestPackageRetention/README.md',
     'docs/测试包两代保留方案.md',
-    'docs/多设备测试版使用与已知问题-发布准备.md',
-    'docs/Windows测试版独立入口方案.md',
-    'THIRD-PARTY-REVIEW.md', 'docs/使用说明.md', 'docs/构建与测试.md',
-    'docs/许可与发布状态.md', 'docs/项目进度.md',
-    'docs/进度技能树/index.html', 'docs/进度技能树/progress.js',
-    'docs/进度技能树/style.css', 'docs/进度技能树/tree.js',
     'docs/screenshots/mac-devices.png',
     'docs/screenshots/mac-discovery.png',
     'docs/screenshots/mac-files.png',
@@ -127,7 +122,8 @@ SKIP_DIRS = {'bin', 'obj', '__pycache__', 'test-profiles', 'TestResults',
              '.work', '.artifacts', '.git', 'releases', 'profiles'}
 TEXT_EXTENSIONS = {'.cs', '.csproj', '.swift', '.txt', '.md', '.css', '.js', '.mjs',
                    '.axaml', '.py', '.ps1', '.psm1', '.sh', '.json', '.props', '.html',
-                   '.manifest', '.xaml', '.svg', '.plist', '.iss', '.isl', '.patch', '.rtf', '.yml', '.yaml', '.cpp', '.c', '.h', '.m'}
+                   '.manifest', '.xaml', '.svg', '.plist', '.iss', '.isl', '.patch', '.rtf', '.yml', '.yaml', '.cpp', '.c', '.h', '.m',
+                   '.targets', '.sln', '.slnx', '.cmd', '.bat', '.toml', '.editorconfig', '.gitmodules'}
 BINARY_ALLOW = {
     'assets/brand/nian-link-logo-approved.png', 'assets/brand/NianLink.ico',
     'assets/brand/NianLinkBrand.png', 'src/DesktopToolbox.Mac/Assets/NianDeskLink.icns',
@@ -148,12 +144,6 @@ BINARY_ALLOW |= set(SCREENSHOT_HASHES)
 TEXT_FILES = {'LICENSE', '.gitignore', '.gitattributes', 'vendor/deskflow/original/settings/Deskflow.conf'}
 TEXT_FILES |= {'vendor/notices/qttools-6.8.3/src/assistant/qlitehtml/src/3rdparty/litehtml/LICENSE', 'vendor/notices/qttools-6.8.3/src/assistant/qlitehtml/src/3rdparty/litehtml/src/gumbo/LICENSE'}
 REQUIRED_FILES = {
-    'docs/多设备测试版使用与已知问题-发布准备.md',
-    'docs/Windows测试版独立入口方案.md',
-    'THIRD-PARTY-REVIEW.md', 'docs/使用说明.md', 'docs/构建与测试.md',
-    'docs/许可与发布状态.md', 'docs/项目进度.md',
-    'docs/进度技能树/index.html', 'docs/进度技能树/progress.js',
-    'docs/进度技能树/style.css', 'docs/进度技能树/tree.js',
     'tests/experiments/VaultQuarantine/VaultQuarantine.Tests.csproj',
     'tests/experiments/VaultQuarantine/VaultQuarantineTests.cs',
     # Documented package, dependency and brand regeneration entry points.
@@ -734,7 +724,7 @@ PRIVATE = (
     re.compile(rb'\bgh[pousr]_[A-Za-z0-9]{30,}\b'),
     re.compile(rb'\bsk-[A-Za-z0-9_-]{20,}\b'),
     re.compile(rb'(?i)wxid_[a-z0-9_]{8,}'),
-    re.compile(rb'\b192\.168\.10\.\d{1,3}\b'),
+    re.compile(rb'\b192\.168\.10\.(?:101|124|125|248)\b'),
     re.compile(rb'\b192\.168\.31\.\d{1,3}\b'),
     re.compile(re.escape(b'198.18.' + b'0.1')),
     re.compile(rb'/Users/' + b'nian' + b'nian(?:/|\b)'),

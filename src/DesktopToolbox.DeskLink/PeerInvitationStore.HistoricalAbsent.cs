@@ -93,6 +93,9 @@ public sealed partial class PeerInvitationStore
         try
         {
             PairingHistoricalRecoveryRules.ValidateBinding(binding);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(binding.Identity, binding.StageId, ct).ConfigureAwait(false);
+#endif
             PairingHistoricalRecoveryRules.RequireFreshConfirmedIdentity(lease, binding.Identity, binding.Host);
             var state = await InspectPairingRecoveryLockedAsync(ct).ConfigureAwait(false);
             var reservation = await ReadReservationAsync(ct).ConfigureAwait(false);

@@ -8,6 +8,30 @@ namespace MultiDevice.Windows.Tests;
 public sealed class DiscoveryUiLifetimeTests
 {
     [Fact]
+    public async Task LeavingDuringStartupCancelsOldScanBeforeNextVisitCanStart()
+    {
+        var gate = new AutoDiscoveryScanGate();
+        var lifetime = new DiscoveryUiLifetime<FakeRun>();
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<FakeRun>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True(gate.ShouldStart(onPage: true, ready: true, alreadyRunning: false));
+        var starting = lifetime.StartAsync(token => { entered.SetResult(token); return release.Task; });
+        var token = await entered.Task;
+        gate.LeavePage();
+        var stopping = lifetime.StopAsync();
+        Assert.True(token.IsCancellationRequested);
+        Assert.False(gate.ShouldStart(onPage: true, ready: true, alreadyRunning: false));
+        var stale = new FakeRun();
+        release.SetResult(stale);
+        Assert.False(await starting);
+        gate.ScanStartFinished();
+        await stopping;
+        Assert.True(stale.Disposed);
+        Assert.True(gate.ShouldStart(onPage: true, ready: true, alreadyRunning: false));
+        gate.ScanStartFinished();
+    }
+
+    [Fact]
     public async Task StopWaitsForLateStartAndDisposesItWithoutPublishing()
     {
         var lifetime = new DiscoveryUiLifetime<FakeRun>();

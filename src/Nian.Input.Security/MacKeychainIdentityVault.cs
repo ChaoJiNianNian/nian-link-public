@@ -10,11 +10,13 @@ public sealed class MacKeychainIdentityVault : IIdentityVault
     public const string ServiceName="app.niannian.nianlink-standalone.identity.v1";
     private const string DiscoveryServiceName="app.niannian.nianlink-discovery-test.identity.v1";
     private const string FilelessServiceName="app.niannian.nianlink-fileless-test.identity.v1";
+    private const string DisplayLinkServiceName="app.niannian.nianlink-display-link-test.identity.v1";
     public string IdentityServiceName { get; }
     public MacKeychainIdentityVault():this(ServiceName){}
     private MacKeychainIdentityVault(string serviceName)=>IdentityServiceName=serviceName;
     public static MacKeychainIdentityVault CreateDiscoveryCandidate()=>new(DiscoveryServiceName);
     public static MacKeychainIdentityVault CreateFilelessCandidate()=>new(FilelessServiceName);
+    public static MacKeychainIdentityVault CreateDisplayLinkCandidate()=>new(DisplayLinkServiceName);
     public Task<byte[]?> LoadAsync(string key,CancellationToken cancellationToken=default)=>Task.Run(()=>Load(key,IdentityServiceName),cancellationToken);
     public async Task StoreAsync(string key,ReadOnlyMemory<byte> value,CancellationToken cancellationToken=default)
     {

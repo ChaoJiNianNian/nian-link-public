@@ -10,6 +10,9 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             lease.RequireVerifiedPeerHostFinished(this, binding, ct);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(binding.Identity, binding.StageId, ct).ConfigureAwait(false);
+#endif
             var path = CompletedPath(binding.Identity.TransactionId);
             RejectLinks(path);
             if (!File.Exists(path))

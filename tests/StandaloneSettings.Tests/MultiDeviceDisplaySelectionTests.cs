@@ -27,4 +27,12 @@ public sealed class MultiDeviceDisplaySelectionTests
         Assert.Throws<InvalidOperationException>(() => MultiDeviceDisplaySelection.Validate(Monitor with { CanReadInput = false }, "host", ["one"],
             new Dictionary<string, uint> { ["host"] = 15, ["one"] = 16 }));
     }
+
+    [Fact]
+    public void SameReportedValueCannotBindTwoDifferentDevices()
+    {
+        var observed = Monitor with { CurrentInput = 17 };
+        Assert.Throws<InvalidOperationException>(() => MultiDeviceDisplaySelection.Validate(observed, "host", ["desktop"],
+            new Dictionary<string, uint> { ["host"] = 17, ["desktop"] = 17 }));
+    }
 }

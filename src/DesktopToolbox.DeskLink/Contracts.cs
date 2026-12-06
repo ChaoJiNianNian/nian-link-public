@@ -16,7 +16,12 @@ public sealed record DeskflowSessionOptions
     public int Port { get; init; } = 24800;
     public bool UseNativeControl { get; init; } = true;
     public bool ClipboardEnabled { get; init; }
+    // Opt-in for the fixed multi-device layout; legacy profiles stay unchanged.
+    public bool EnableEdgeSwitching { get; init; }
     public string Protocol { get; init; } = "barrier";
+    // Engine-level switching hotkeys (deskflow keystroke syntax, e.g. "control+alt+q").
+    public string ReturnHotkey { get; init; } = "control+alt+F11";
+    public string SwitchHotkey { get; init; } = "control+alt+F12";
     public string? CertificatePath { get; init; }
     public string? TrustDirectory { get; init; }
     public IReadOnlyDictionary<string, string>? AdvancedSettings { get; init; }

@@ -4,6 +4,42 @@ using DesktopToolbox.DeskLink;
 
 namespace NianLink.MacDiscoveryCandidate;
 
+internal enum MacAutoPairingState { Unpaired, Paired, RecoveryRequired, EvidenceProblem }
+
+// UI-owned policy; stopping or changing the visible context invalidates any
+// asynchronous network/identity lookup already in flight.
+internal sealed class MacAutoDiscoveryPolicy
+{
+    private long generation;
+    private bool discoveryStoppedByUser, connectionStoppedByUser, connectionAttempted;
+    internal static IPAddress? OnlyNetwork(IReadOnlyList<IPAddress> networks) =>
+        networks.Count == 1 ? networks[0] : null;
+    internal static MacAutoPairingState ClassifyPairing(PairingRecoveryPhase phase, bool hasPairing) => phase switch
+    {
+        PairingRecoveryPhase.None => hasPairing ? MacAutoPairingState.Paired : MacAutoPairingState.Unpaired,
+        PairingRecoveryPhase.EvidenceProblem => MacAutoPairingState.EvidenceProblem,
+        _ => MacAutoPairingState.RecoveryRequired
+    };
+    internal static bool ShouldDiscover(MacAutoPairingState state) => state == MacAutoPairingState.Unpaired;
+    internal bool CanDiscover => !discoveryStoppedByUser;
+    internal bool CanAttemptConnection => !connectionStoppedByUser && !connectionAttempted;
+    internal long Begin() => ++generation;
+    internal bool IsCurrent(long version) => !discoveryStoppedByUser && generation == version;
+    internal void Invalidate() => ++generation;
+    internal void StopDiscoveryByUser() { discoveryStoppedByUser = true; ++generation; }
+    internal void AllowDiscoveryByUser() { discoveryStoppedByUser = false; ++generation; }
+    internal void StopConnectionByUser() { connectionStoppedByUser = true; ++generation; }
+    internal void AllowConnectionByUser() { connectionStoppedByUser = false; connectionAttempted = true; ++generation; }
+    internal void PairingCompleted() { connectionAttempted = false; ++generation; }
+    internal void PairingRemoved() { connectionStoppedByUser = false; connectionAttempted = false; ++generation; }
+    internal bool TryAutoConnect(bool paired, bool pending)
+    {
+        if (connectionStoppedByUser || connectionAttempted || !paired || pending) return false;
+        connectionAttempted = true;
+        return true;
+    }
+}
+
 // Publish the task before invoking work: a synchronous completion cannot be stored back as active.
 internal sealed class FilelessWorkSlot
 {

@@ -6,7 +6,7 @@ function Assert-DiscoveryBuildPaths {
     param([Parameter(Mandatory)][string]$ProjectRoot, [Parameter(Mandatory)][string]$OutputRoot,
           [Parameter(Mandatory)][string]$Output, [Parameter(Mandatory)][string]$DataRoot,
           [Parameter(Mandatory)][string]$Profile,
-          [ValidateSet('discovery','fileless','diagnostics')][string]$ManagedMode)
+          [ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$ManagedMode)
     $project = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $outputBase = [IO.Path]::GetFullPath($OutputRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $target = [IO.Path]::GetFullPath($Output).TrimEnd([IO.Path]::DirectorySeparatorChar)

@@ -13,7 +13,7 @@
 
 以下是由您自行操作的步骤，本指南不会替您执行提交或上传。按钮名称可能随 GitHub Desktop 更新而略有变化。
 
-**如果已经在 GitHub 网页上创建了私有仓库，跳过本节中新建及 Publish repository 的步骤。** 登录 GitHub Desktop 后选择 **File → Clone repository…**，在 GitHub.com 选项卡选择已有的私有仓库，确认本地路径为 `D:\Projects` 下新建的独立文件夹，然后点击 **Clone**。若仓库不在列表中，先确认登录的是创建该仓库的账号。克隆只建立本地副本，不会自动上传年年互联工程；不要选择现有的 `[本机路径已省略]` 工作目录。具体操作见 [GitHub Desktop 克隆仓库指南](https://docs.github.com/en/desktop/adding-and-cloning-repositories/cloning-and-forking-repositories-from-github-desktop)。
+**如果已经在 GitHub 网页上创建了私有仓库，跳过本节中新建及 Publish repository 的步骤。** 登录 GitHub Desktop 后选择 **File → Clone repository…**，在 GitHub.com 选项卡选择已有的私有仓库，确认本地路径为 `D:\Projects` 下新建的独立文件夹，然后点击 **Clone**。若仓库不在列表中，先确认登录的是创建该仓库的账号。克隆只建立本地副本，不会自动上传年年互联工程；不要选择现有的 `D:\Projects\nian-link` 工作目录。具体操作见 [GitHub Desktop 克隆仓库指南](https://docs.github.com/en/desktop/adding-and-cloning-repositories/cloning-and-forking-repositories-from-github-desktop)。
 
 1. 如果还没有账号，到 [GitHub](https://github.com/) 注册或登录；到 [GitHub Desktop 官网](https://desktop.github.com/) 下载并安装 Windows 版。登录只在 GitHub 的页面或程序中进行，不要把密码、验证码或令牌发给他人。
 2. 打开 GitHub Desktop，按提示登录 GitHub。点击 **File → New repository…**（新建仓库）。
@@ -22,7 +22,7 @@
 5. 点击 **Publish repository**，确认勾选 **Keep this code private**（保持私有），确认发布到自己的账号，再点 **Publish Repository**。此时上传的是新仓库中已有的内容；请先确认只有初始 README 等您认识的文件。
 6. 点击 **Repository → View on GitHub**，在网页确认仓库标记为 **Private**。私有仓库不是零风险的保险箱，不应放入不必要的敏感资料。
 
-**不要将 `[本机路径已省略]` 整个工作目录拖入 GitHub Desktop。** 该目录当前不是 Git 仓库，并混有内部测试、构建产物和仅供本人使用的资料；也不要直接上传 `.artifacts`、`tests/.work`、配对 JSON、证书、私钥、令牌、用户资料或内部日志。不要上传旧源码审查 ZIP 代替审核。
+**不要将 `D:\Projects\nian-link` 整个工作目录拖入 GitHub Desktop。** 该目录当前不是 Git 仓库，并混有内部测试、构建产物和仅供本人使用的资料；也不要直接上传 `.artifacts`、`tests/.work`、配对 JSON、证书、私钥、令牌、用户资料或内部日志。不要上传旧源码审查 ZIP 代替审核。
 
 ## 审核完成后上传源码
 
@@ -40,3 +40,12 @@ GitHub Desktop 的官方图文说明：[创建并发布第一个仓库](https://
 先确认每个历史提交都适合公开、相关许可和对应源码已核实、使用教程与真实发布版本一致；一旦公开，他人可能保存或复制内容，之后改回私有不一定能收回。确认后，在 GitHub 仓库页面点击 **Settings → General → Danger Zone → Change repository visibility**，选择 **Public**，按提示确认。设置入口和权限以实际页面为准。详见 [GitHub 官方仓库可见性说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)。
 
 在审核与正式验收前，README 应写明“开发中／内测”，不要宣称自动恢复、正式安装包、签名或全部设备功能已经完成。
+
+## 2026-12-05 上传前核对结果
+
+- **可以上传到私有仓库**；是否公开仍需按上文审核（公开前逐条检查历史提交、第三方许可、个人信息与教程）。
+- 工作副本不是 Git 仓库；按上文在新克隆的私有仓库里放入审核过的内容，不要直接上传整个开发工作目录。
+- 本次已核对：排除构建产物后约 1869 个文件、35 MB，最大单文件约 3.5 MB；没有私钥、令牌、配对 JSON 或安装包被纳入；`.gitignore` 已补充忽略测试遗留的 `.work-*` 目录，并清理了此类生成物。
+- 仓库自带检查通过：`test_public_source_candidate.py`（53 项）、`test_github_screenshots.py`（4 项）、`test_ci_workflow.py`（8 项）；`test_qt_config_summary.py`（5 项）在 macOS 默认临时目录（`/var` 为符号链接）下会误报，改用真实路径的 `TMPDIR` 后通过，GitHub Actions 的 Windows 环境不受影响。
+- `nianlink-release/`（安装包、截图、发版手册）是独立交付物，不要混入源码仓库；`vendor/` 中的第三方二进制由 `.gitignore` 排除，构建原生组件仍需单独准备并遵守许可。
+- 文档中仍保留少量内部机器名与验收记录（内网 IP 已清理）；私有仓库可以保留，决定公开前建议再统一处理。

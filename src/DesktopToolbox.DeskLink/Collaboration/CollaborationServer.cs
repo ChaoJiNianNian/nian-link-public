@@ -18,12 +18,30 @@ public sealed partial class CollaborationServer : IAsyncDisposable
     private readonly CollaborationPreviewExchange previews;
     private readonly TimeProvider clock;
     private readonly object peerGate = new();
+    private string? localDisplayName;
+    private string? remoteDisplayName;
+    public string? RemoteDisplayName { get { lock (peerGate) return remoteDisplayName; } }
+    public void SetLocalDisplayName(string value)
+    {
+        if (!DisplayNameWire.Valid(value)) throw new ArgumentException("Invalid display name.", nameof(value));
+        lock (peerGate) localDisplayName = value;
+    }
     private readonly CollaborationClipboardExchange clipboard = new();
     private readonly ConcurrentDictionary<string, PreparedTransfer> outgoing = new();
     private readonly ConcurrentDictionary<string, TransferProgress> transfers = new();
+    private string? remoteAppVersion;
     private readonly ConcurrentDictionary<string, TransferReceiver> incoming = new();
     private readonly ConcurrentDictionary<int, Task> clients = new();
     private readonly SemaphoreSlim clientLimit = new(8, 8);
+    private readonly SemaphoreSlim displayCandidateLifecycle = new(1, 1);
+#if DISPLAY_LINK_CANDIDATE
+    private readonly object displayPromotionGate = new();
+    private GrantBoundDisplayCandidate? promotedDisplayCandidate;
+    private int promotedDisplayCommitted;
+    private Action? closePromotedDisplay;
+    private sealed record DisplayObservationBinding(CandidateDisplaySession Graph, GrantBoundDisplayCandidate Endpoint, string Peer, Func<Task>? AfterConfirmation);
+    private DisplayObservationBinding? displayObservationBinding;
+#endif
     private readonly CollaborationBandwidth bandwidth;
     private TransferReceiver? receiver;
     private CancellationTokenSource? running;
@@ -35,7 +53,45 @@ public sealed partial class CollaborationServer : IAsyncDisposable
     private DateTimeOffset? passivePeerSeen;
     private byte[]? passivePeerToken;
     private readonly MultiPeerDisplayQueue? experimentalDisplayQueue;
+#if !NIAN_PRODUCT_BUILD
+    internal Func<string, Task>? DisplayCandidateBeforeDispatchForTest { get; set; }
+#endif
+#if !NIAN_PRODUCT_BUILD
+    internal Func<Task>? DisplayCandidateAfterDeliveryForTest { get; set; }
+#endif
+#if !NIAN_PRODUCT_BUILD
+    internal Func<Task>? DisplayCandidateAfterCompletionForTest { get; set; }
+#endif
+#if !NIAN_PRODUCT_BUILD
+    internal Func<Task>? DisplayCandidateAfterOfferForTest { get; set; }
+#endif
+#if DISPLAY_LINK_CANDIDATE
+    internal void BindDisplayObservations(CandidateDisplaySession graph, GrantBoundDisplayCandidate endpoint, string peer, Func<Task>? afterConfirmation = null)
+    {
+        if (!graph.PeerEndpoints.TryGetValue(peer, out var bound) || !ReferenceEquals(bound, endpoint) || !ReferenceEquals(ActiveDisplayCandidate, endpoint))
+            throw new UnauthorizedAccessException("显示器会话与配对连接不匹配。");
+        Volatile.Write(ref displayObservationBinding, new(graph, endpoint, peer, afterConfirmation));
+    }
+    internal void ClearDisplayObservations(CandidateDisplaySession graph)
+    {
+        var current = Volatile.Read(ref displayObservationBinding);
+        if (current is not null && ReferenceEquals(current.Graph, graph)) Interlocked.CompareExchange(ref displayObservationBinding, null, current);
+    }
+#if !NIAN_PRODUCT_BUILD
+    internal Func<Task>? DisplayCandidateAfterHandoffForTest { get; set; }
+#endif
+#if !NIAN_PRODUCT_BUILD
+    internal Func<Task>? DisplayCandidateAfterGuardRegistrationForTest { get; set; }
+#endif
+#if !NIAN_PRODUCT_BUILD
+    internal Func<bool>? DisplayObservationInterfaceForTest { get; set; }
+#endif
+    internal static bool AllowsDisplayObservationTransport(bool loopback, bool hasBinding) => loopback && !hasBinding;
+#endif
+    private long displayCandidateGeneration;
+    private int displayCandidateClosed;
     private bool experimentalDisplayInvalidated;
+    internal string? AuthenticatedGrantKey => options.AuthenticatedGrantKey;
     private Guid? experimentalPeerEpoch;
     private DateTimeOffset? experimentalPeerSeen;
     internal MultiPeerDisplayQueue? ExperimentalDisplayQueue { get { lock (peerGate) return experimentalDisplayInvalidated ? null : experimentalDisplayQueue; } }
@@ -51,6 +107,17 @@ public sealed partial class CollaborationServer : IAsyncDisposable
             }
         }
     }
+    private bool HasDisplayCandidate => options.DisplayCandidate is not null || options.DisplayOfferCandidate is not null;
+#if DISPLAY_LINK_CANDIDATE
+    private GrantBoundDisplayCandidate? ActiveDisplayCandidate => Volatile.Read(ref promotedDisplayCandidate) ?? options.DisplayCandidate;
+    private DisplayOfferCandidate? ActiveDisplayOffer => Volatile.Read(ref promotedDisplayCandidate) is null ? options.DisplayOfferCandidate : null;
+    private VerifiedLanBinding? ActiveDisplayBinding => options.DisplayCandidateBinding ??
+        (Volatile.Read(ref promotedDisplayCandidate) is not null ? options.DisplayOfferBinding : null);
+#else
+    private GrantBoundDisplayCandidate? ActiveDisplayCandidate => options.DisplayCandidate;
+    private DisplayOfferCandidate? ActiveDisplayOffer => options.DisplayOfferCandidate;
+    private VerifiedLanBinding? ActiveDisplayBinding => options.DisplayCandidateBinding;
+#endif
     public event EventHandler<Exception>? PeerError;
     public int Port => (listener?.LocalEndpoint as IPEndPoint)?.Port ?? options.Port;
     public DateTimeOffset? LastPeerSeenUtc => Interlocked.Read(ref lastSeenTicks) is var value && value != 0 ? new DateTimeOffset(value, TimeSpan.Zero) : null;
@@ -60,6 +127,7 @@ public sealed partial class CollaborationServer : IAsyncDisposable
     public int LocalCaptureMaxHeight => previews.LocalCaptureMaxHeight;
     public int LocalCaptureRefreshSeconds => previews.LocalCaptureRefreshSeconds;
     public bool RemoteClipboardEnabled => clipboard.RemoteEnabled && IsPeerConnected;
+    public string? RemoteAppVersion { get { lock (peerGate) return remoteAppVersion; } }
     public CollaborationServer(CollaborationServerOptions options, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -67,13 +135,113 @@ public sealed partial class CollaborationServer : IAsyncDisposable
         if ((options.ReverseShareTestVault is null) != (options.ReverseShareTestPeer is null) ||
             options.ReverseShareTestVault is not null && (!IPAddress.IsLoopback(options.BindAddress) || options.TokenProvider is null))
             throw new ArgumentException("Reverse-share experiment requires an isolated paired loopback endpoint.");
-        this.clock = clock ?? TimeProvider.System; previews = new(this.clock); livePreview = new(this);
+        if (options.DisplayCandidate is not null && (options.TokenProvider is null || options.EnableExperimentalDisplay ||
+            options.ReverseShareTestVault is not null ||
+            !(IPAddress.IsLoopback(options.BindAddress) && options.DisplayCandidateBinding is null ||
+              options.DisplayCandidateBinding is { } approved && approved.Address.Equals(options.BindAddress) && approved.IsStillAvailableForDisplay())))
+            throw new ArgumentException("Display candidate requires a separate authenticated loopback or approved private LAN endpoint.");
+        if (options.DisplayCandidate is null && options.DisplayCandidateBinding is not null)
+            throw new ArgumentException("Display binding requires a display candidate.");
+        if (options.DisplayOfferCandidate is not null && (options.TokenProvider is null || options.DisplayCandidate is not null ||
+            options.EnableExperimentalDisplay || options.ReverseShareTestVault is not null ||
+            !(IPAddress.IsLoopback(options.BindAddress) && options.DisplayOfferBinding is null ||
+              options.DisplayOfferBinding is { } approvedOffer && approvedOffer.Address.Equals(options.BindAddress) && approvedOffer.IsStillAvailableForDisplay())))
+            throw new ArgumentException("Display offer candidate requires a separate authenticated loopback or approved private LAN endpoint.");
+        if (options.DisplayOfferCandidate is null && options.DisplayOfferBinding is not null)
+            throw new ArgumentException("Display offer binding requires an offer candidate.");
+        this.clock = clock ?? TimeProvider.System; previews = new(this.clock);
+        livePreview = new(this, HasDisplayCandidateOption(options) ? CloseDisplayCandidateSessionAsync : null);
         this.options = options; shares = new(options.SharedDirectories); bandwidth = new(options.BytesPerSecond); UpdateReceiveDirectory(options.ReceiveDirectory);
         experimentalDisplayQueue = options.EnableExperimentalDisplay ? new MultiPeerDisplayQueue(() => this.clock.GetUtcNow()) : null;
+        options.DisplayCandidate?.AttachTransport(this);
+        options.DisplayOfferCandidate?.AttachTransport(this, options.DisplayOfferBinding is { } offerBinding ? offerBinding.IsStillAvailableForDisplay : null);
+    }
+
+    private static bool HasDisplayCandidateOption(CollaborationServerOptions value) => value.DisplayCandidate is not null || value.DisplayOfferCandidate is not null;
+
+    // Runtime shutdown first revokes all offer admissions, before waiting on
+    // any one peer. This is a synchronous latch only: it does not tear down
+    // preview, file or keyboard return channels.
+    internal void BeginDisplayOfferClose() => options.DisplayOfferCandidate?.BeginClose();
+#if DISPLAY_LINK_CANDIDATE
+    internal bool OwnsDisplayOffer(DisplayOfferCandidate candidate) => ReferenceEquals(ActiveDisplayOffer, candidate);
+#endif
+
+    private Task<bool> CloseDisplayCandidateSessionAsync(CancellationToken ct)
+    {
+        Interlocked.Exchange(ref displayCandidateClosed, 1);
+#if DISPLAY_LINK_CANDIDATE
+        lock (displayPromotionGate)
+        {
+            closePromotedDisplay?.Invoke();
+            if (ActiveDisplayCandidate is { } candidate) return candidate.CloseTransportAsync(candidate.SessionId, ct);
+            if (ActiveDisplayOffer is { } offer) { offer.BeginClose(); return offer.CloseTransportAsync(ct); }
+        }
+#else
+        if (ActiveDisplayCandidate is { } candidate) return candidate.CloseTransportAsync(candidate.SessionId, ct);
+        if (ActiveDisplayOffer is { } offer) { offer.BeginClose(); return offer.CloseTransportAsync(ct); }
+#endif
+        return Task.FromResult(true);
+    }
+
+    private void RequireCandidateInterface()
+    {
+        if (ActiveDisplayBinding is { } binding && !binding.IsStillAvailableForDisplay())
+            throw new UnauthorizedAccessException("已确认的局域网已不可用。");
+    }
+#if DISPLAY_LINK_CANDIDATE
+    // Offer requests are first fenced and drained by the caller.  Auth reset
+    // marks the endpoint closed before taking the same lock, so no reset can
+    // close an old slot and then allow a new slot to appear afterwards.
+    internal void PromoteDisplayCandidate(DisplayOfferCandidate prior, GrantBoundDisplayCandidate next, Action closeGraph)
+    {
+        ArgumentNullException.ThrowIfNull(prior); ArgumentNullException.ThrowIfNull(next);
+        ArgumentNullException.ThrowIfNull(closeGraph);
+        lock (displayPromotionGate)
+        {
+            if (Volatile.Read(ref displayCandidateClosed) != 0 || !ReferenceEquals(ActiveDisplayOffer, prior) || !prior.IsClosing)
+                throw new InvalidOperationException("显示器设置通道已变化。");
+            next.AttachTransport(this);
+            closePromotedDisplay = closeGraph;
+            Volatile.Write(ref promotedDisplayCandidate, next);
+        }
+    }
+
+    internal void CommitPromotedDisplay(GrantBoundDisplayCandidate candidate, Action publish, Action rollback)
+    {
+        ArgumentNullException.ThrowIfNull(candidate); ArgumentNullException.ThrowIfNull(publish); ArgumentNullException.ThrowIfNull(rollback);
+        lock (displayPromotionGate)
+        {
+            if (Volatile.Read(ref displayCandidateClosed) != 0 || !ReferenceEquals(promotedDisplayCandidate, candidate))
+                throw new InvalidOperationException("显示器连接已关闭，请重新启动共享并设置。");
+            publish();
+            // Reset marks the endpoint closed before acquiring this gate. If it
+            // raced with publication, undo publication before reporting success.
+            if (Volatile.Read(ref displayCandidateClosed) != 0)
+            {
+                rollback();
+                throw new InvalidOperationException("显示器连接已关闭，请重新启动共享并设置。");
+            }
+            Volatile.Write(ref promotedDisplayCommitted, 1);
+        }
+    }
+#endif
+
+    private void BindDisplayCandidateGeneration(long generation)
+    {
+        var prior = Interlocked.CompareExchange(ref displayCandidateGeneration, generation, 0);
+        if (generation <= 0 || prior != 0 && prior != generation)
+            throw new UnauthorizedAccessException("显示器传输会话已变化。");
     }
     public async Task StartAsync(CancellationToken ct = default)
     {
+        if (HasDisplayCandidate) await displayCandidateLifecycle.WaitAsync(ct);
+        try
+        {
         if (running is not null) return;
+        if (HasDisplayCandidate && Volatile.Read(ref displayCandidateClosed) != 0)
+            throw new InvalidOperationException("显示器候选会话已结束，不能重用。");
+        RequireCandidateInterface();
         var certificatePath = options.CertificateFile ?? Path.Combine(options.ProfileDirectory, "control.pem");
         if (!File.Exists(certificatePath) || options.TokenProvider is null && !File.Exists(Path.Combine(options.ProfileDirectory, "pair-token"))) throw new InvalidOperationException("Pair the computers before enabling file collaboration.");
         certificate = PrivateFiles.LoadTlsCertificate(certificatePath);
@@ -88,6 +256,8 @@ public sealed partial class CollaborationServer : IAsyncDisposable
             }
         }
         listener = new(options.BindAddress, options.Port); listener.Start(8); running = new(); StartReverseShareTest(); accepting = AcceptAsync(running.Token);
+        }
+        finally { if (HasDisplayCandidate) displayCandidateLifecycle.Release(); }
     }
     public void UpdateReceiveDirectory(string? path)
     {
@@ -260,7 +430,212 @@ public sealed partial class CollaborationServer : IAsyncDisposable
                         JsonElement result = default;
                         var reverseStatusRequested = request.Action == "status" && request.Data.ValueKind == JsonValueKind.Object &&
                             request.Data.TryGetProperty("supportsReverseShareTest", out var reverse) && reverse.ValueKind == JsonValueKind.True;
-                        if (request.Action == "reverse-share-test-complete")
+#if DISPLAY_LINK_CANDIDATE
+                        if (request.Action is "display-observation-get" or "display-observation-confirm")
+                        {
+                            var observationBinding = Volatile.Read(ref displayObservationBinding) ?? throw new NotSupportedException("画面确认未启用。");
+                            // The strict LAN interface check involves OS I/O and cannot
+                            // be made atomic inside the vault's in-memory transaction.
+                            // Until that boundary is resolved, expose this path only
+                            // to isolated loopback tests, never on an approved LAN.
+                            if (!AllowsDisplayObservationTransport(IPAddress.IsLoopback(options.BindAddress), ActiveDisplayBinding is not null))
+                                throw new NotSupportedException("被控端画面确认仍在测试，请手动处理屏幕。");
+                            RequireCandidateInterface();
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayObservationInterfaceForTest is { } testInterface && (!IPAddress.IsLoopback(options.BindAddress) || !testInterface()))
+                                throw new UnauthorizedAccessException("显示器网络已不可用。");
+#endif
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeObservation)
+                                await beforeObservation(request.Action).WaitAsync(deadline.Token);
+#endif
+                            bool Commit(Action action) => LivePreview.TryCommitAuthenticated(authGeneration, () =>
+                            {
+                                if (Volatile.Read(ref displayCandidateClosed) != 0 || !ReferenceEquals(Volatile.Read(ref displayObservationBinding), observationBinding) ||
+                                    !ReferenceEquals(ActiveDisplayCandidate, observationBinding.Endpoint) ||
+                                    (!ReferenceEquals(observationBinding.Endpoint, options.DisplayCandidate) && Volatile.Read(ref promotedDisplayCommitted) == 0)
+#if !NIAN_PRODUCT_BUILD
+                                    || DisplayObservationInterfaceForTest is { } currentTest && !currentTest()
+#endif
+                                    )
+                                    throw new UnauthorizedAccessException("显示器连接已关闭。");
+                                action();
+                            });
+                            if (!Commit(() => { })) throw new UnauthorizedAccessException("配对已变化。");
+                            if (request.Action == "display-observation-get")
+                                result = CollaborationProtocol.Element(await observationBinding.Graph.GetPeerObservationsAsync(observationBinding.Peer, observationBinding.Endpoint, Commit, deadline.Token));
+                            else
+                            {
+                                var confirmation = CollaborationProtocol.Parse<DisplayObservationConfirmation>(request.Data);
+                                result = CollaborationProtocol.Element(await observationBinding.Graph.ConfirmPeerObservationAsync(observationBinding.Peer,
+                                    observationBinding.Endpoint, confirmation.Observation, confirmation.VisibleDevice, Commit, deadline.Token));
+                                // All graph, vault and authentication transactions have
+                                // completed before any keyboard/display reconciliation.
+                                if (observationBinding.AfterConfirmation is { } reconcile)
+                                    await reconcile().ConfigureAwait(false);
+                            }
+                        }
+                        else
+                        if (request.Action == "display-execution-ready")
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            RequireCandidateInterface();
+                            var registration = CollaborationProtocol.Parse<DisplayGuardRegistration>(request.Data);
+                            if (ActiveDisplayCandidate is { } executionCandidate)
+                            {
+                                await executionCandidate.VerifyExecutionRegistrationAsync(registration, expected, deadline.Token,
+                                    ActiveDisplayBinding is { } readyBinding ? readyBinding.IsStillAvailableForDisplay : null);
+                                if (Volatile.Read(ref displayCandidateClosed) != 0 || !ReferenceEquals(executionCandidate, ActiveDisplayCandidate))
+                                    throw new InvalidOperationException("显示器连接已关闭。");
+                                result = CollaborationProtocol.Element(ReferenceEquals(executionCandidate, options.DisplayCandidate) ||
+                                    Volatile.Read(ref promotedDisplayCommitted) != 0);
+                            }
+                            else if (ActiveDisplayOffer is { } setupCandidate &&
+                                await setupCandidate.IsGuardRegistrationReadyAsync(registration, expected, deadline.Token))
+                                result = CollaborationProtocol.Element(false);
+                            else throw new UnauthorizedAccessException("显示器登记已失效。");
+                        }
+                        else if (request.Action == "display-guard-get" && ActiveDisplayOffer is { } guardOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            result = CollaborationProtocol.Element(new DisplayGuardOfferReply(await guardOffer.GetGuardOfferAsync(expected, deadline.Token)));
+                        }
+                        else if (request.Action == "display-guard-register" && ActiveDisplayOffer is { } guardRegistration)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var registration = CollaborationProtocol.Parse<DisplayGuardRegistration>(request.Data);
+                            var accepted = await guardRegistration.CompleteGuardRegistrationAsync(registration, expected, deadline.Token);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateAfterGuardRegistrationForTest is { } afterGuard) await afterGuard().WaitAsync(deadline.Token);
+#endif
+                            result = CollaborationProtocol.Element(accepted);
+                        }
+                        else if (request.Action == "display-guard-status" && ActiveDisplayOffer is { } guardStatus)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var registration = CollaborationProtocol.Parse<DisplayGuardRegistration>(request.Data);
+                            result = CollaborationProtocol.Element(await guardStatus.IsGuardRegistrationReadyAsync(registration, expected, deadline.Token));
+                        }
+                        else if (request.Action == "display-handoff-get" && ActiveDisplayOffer is { } handoffOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var handoff = await handoffOffer.GetHandoffAsync(expected, deadline.Token);
+                            result = CollaborationProtocol.Element(new DisplaySetupHandoffReply(handoff));
+                        }
+                        else if (request.Action == "display-handoff-ready" && ActiveDisplayOffer is { } handoffReady)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var proof = CollaborationProtocol.Parse<DisplaySetupHandoff>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeHandoff) await beforeHandoff(request.Action).WaitAsync(deadline.Token);
+#endif
+                            var accepted = await handoffReady.CompleteHandoffAsync(proof, expected, deadline.Token);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateAfterHandoffForTest is { } afterHandoff) await afterHandoff().WaitAsync(deadline.Token);
+#endif
+                            result = CollaborationProtocol.Element(accepted);
+                        }
+                        else if (request.Action == "display-handoff-status" && ActiveDisplayOffer is { } handoffStatus)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { })) throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var proof = CollaborationProtocol.Parse<DisplaySetupHandoff>(request.Data);
+                            result = CollaborationProtocol.Element(await handoffStatus.IsHandoffReadyAsync(proof, deadline.Token));
+                        }
+                        else
+#endif
+                        if (request.Action == "display-windows-setup" && ActiveDisplayOffer is { } setupOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var invitation = await setupOffer.GetWindowsSetupAsync(expected, deadline.Token);
+                            result = CollaborationProtocol.Element(new WindowsDisplaySetupReply(invitation));
+                        }
+                        else if (request.Action == "display-offer" && ActiveDisplayOffer is { } displayOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var offer = CollaborationProtocol.Parse<DisplayOfferRequest>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeOffer)
+                                await beforeOffer(request.Action).WaitAsync(deadline.Token);
+#endif
+                            await displayOffer.PublishAsync(offer, expected, deadline.Token);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateAfterOfferForTest is { } afterOffer)
+                                await afterOffer().WaitAsync(deadline.Token);
+#endif
+                            result = CollaborationProtocol.Element(true);
+                        }
+                        else if (request.Action == "display-offer-withdraw" && ActiveDisplayOffer is { } withdrawOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var withdrawal = CollaborationProtocol.Parse<DisplayOfferWithdrawal>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeWithdrawal)
+                                await beforeWithdrawal(request.Action).WaitAsync(deadline.Token);
+#endif
+                            await withdrawOffer.WithdrawAsync(withdrawal, expected, deadline.Token);
+                            result = CollaborationProtocol.Element(true);
+                        }
+                        else if (request.Action == "display-offer-response" && ActiveDisplayOffer is { } responseOffer)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var challenge = CollaborationProtocol.Parse<DisplayOfferChallenge>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeResponse)
+                                await beforeResponse(request.Action).WaitAsync(deadline.Token);
+#endif
+                            await responseOffer.CompleteChallengeAsync(challenge, expected, deadline.Token);
+                            result = CollaborationProtocol.Element(true);
+                        }
+                        else if (request.Action == "display-complete" && ActiveDisplayCandidate is { } displayCandidate)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var completion = CollaborationProtocol.Parse<DisplayCommandResult>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeComplete)
+                                await beforeComplete(request.Action).WaitAsync(deadline.Token);
+#endif
+                            RequireCandidateInterface();
+                            await displayCandidate.CompleteAsync(displayCandidate.SessionId, completion.Id, completion.Status, expected, deadline.Token,
+                                ActiveDisplayBinding is { } completeBinding ? completeBinding.IsStillAvailableForDisplay : null);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateAfterCompletionForTest is { } afterCompletion)
+                                await afterCompletion().WaitAsync(deadline.Token);
+#endif
+                            result = CollaborationProtocol.Element(true);
+                        }
+                        else if (request.Action == "display-receipt" && ActiveDisplayCandidate is { } receiptCandidate)
+                        {
+                            if (!LivePreview.TryCommitAuthenticated(authGeneration, () => { }))
+                                throw new UnauthorizedAccessException("Pairing was revoked.");
+                            BindDisplayCandidateGeneration(authGeneration);
+                            var query = CollaborationProtocol.Parse<DisplayReceiptQuery>(request.Data);
+#if !NIAN_PRODUCT_BUILD
+                            if (DisplayCandidateBeforeDispatchForTest is { } beforeReceipt)
+                                await beforeReceipt(request.Action).WaitAsync(deadline.Token);
+#endif
+                            RequireCandidateInterface();
+                            var receipt = await receiptCandidate.InspectReceiptAsync(receiptCandidate.SessionId, query.Id, expected, deadline.Token,
+                                ActiveDisplayBinding is { } receiptBinding ? receiptBinding.IsStillAvailableForDisplay : null);
+                            result = CollaborationProtocol.Element(receipt);
+                        }
+                        else if (request.Action == "reverse-share-test-complete")
                         {
                             if (!HasReverseTest) throw new NotSupportedException("Reverse-share test is disabled.");
                             var completion = CollaborationProtocol.Parse<ReverseShareTestCompletion>(request.Data);
@@ -275,6 +650,42 @@ public sealed partial class CollaborationServer : IAsyncDisposable
                         {
                             if (!LivePreview.TryCommitAuthenticated(authGeneration, () => result = DispatchPreview(request)))
                                 throw new UnauthorizedAccessException("Pairing was revoked.");
+                            if (request.Action == "status" && ActiveDisplayCandidate is { } statusCandidate &&
+                                request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("displayEpoch", out var candidateEpoch) &&
+                                candidateEpoch.ValueKind == JsonValueKind.String && candidateEpoch.TryGetGuid(out var epoch) && epoch != Guid.Empty)
+                            {
+                                BindDisplayCandidateGeneration(authGeneration);
+#if !NIAN_PRODUCT_BUILD
+                                if (DisplayCandidateBeforeDispatchForTest is { } beforeStatus)
+                                    await beforeStatus(request.Action).WaitAsync(deadline.Token);
+#endif
+                                RequireCandidateInterface();
+                                var command = await statusCandidate.DeliverAsync(statusCandidate.SessionId, epoch, expected, deadline.Token,
+                                    ActiveDisplayBinding is { } statusBinding ? statusBinding.IsStillAvailableForDisplay : null);
+#if !NIAN_PRODUCT_BUILD
+                                if (command is not null && DisplayCandidateAfterDeliveryForTest is { } afterDelivery)
+                                    await afterDelivery().WaitAsync(deadline.Token);
+#endif
+                                var status = CollaborationProtocol.Parse<CollaborationStatus>(result);
+                                result = CollaborationProtocol.Element(status with { DisplayRequest = command });
+                            }
+                            if (request.Action == "status" && ActiveDisplayOffer is { } offerCandidate &&
+                                request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("displayEpoch", out var offerEpoch) &&
+                                offerEpoch.ValueKind == JsonValueKind.String && offerEpoch.TryGetGuid(out var epochForOffer) && epochForOffer != Guid.Empty)
+                            {
+                                BindDisplayCandidateGeneration(authGeneration);
+#if !NIAN_PRODUCT_BUILD
+                                if (DisplayCandidateBeforeDispatchForTest is { } beforeOfferStatus)
+                                    await beforeOfferStatus("display-offer-status").WaitAsync(deadline.Token);
+#endif
+                                var challenge = await offerCandidate.GetChallengeAsync(epochForOffer, expected, deadline.Token);
+                                if (challenge is not null)
+                                {
+                                    var status = CollaborationProtocol.Parse<CollaborationStatus>(result);
+                                    result = CollaborationProtocol.Element(status with { DisplayOfferChallengeId = challenge.OfferId,
+                                        DisplayOfferChallengeEpoch = challenge.Epoch, DisplayOfferChallengeNonce = challenge.Nonce });
+                                }
+                            }
                             if (reverseStatusRequested && HasReverseTest)
                             {
                                 (bool Supported, ReverseShareRequest? Request, long Sequence) reverseStatus = default;
@@ -314,7 +725,7 @@ public sealed partial class CollaborationServer : IAsyncDisposable
         catch (FormatException) { throw new InvalidDataException("Stored pairing token is invalid."); }
         return value.Length == 32 ? value : throw new InvalidDataException("Stored pairing token is invalid.");
     }
-    private static bool IsPreviewAction(string action) => action is "status" or "preview-request" or "preview-source-status" or "preview-get" or "preview-publish" or "display-complete" or "reverse-share-test-complete";
+    private static bool IsPreviewAction(string action) => action is "status" or "preview-request" or "preview-source-status" or "preview-get" or "preview-publish" or "display-complete" or "display-receipt" or "display-windows-setup" or "display-offer" or "display-offer-response" or "display-offer-withdraw" or "display-handoff-get" or "display-handoff-ready" or "display-handoff-status" or "display-guard-get" or "display-guard-register" or "display-guard-status" or "display-execution-ready" or "display-observation-get" or "display-observation-confirm" or "reverse-share-test-complete";
     // Kept synchronous so the authenticated-generation guard spans each short
     // state mutation, without serializing a media stream or file I/O.
     private JsonElement DispatchPreview(CollaborationRequest request)
@@ -322,6 +733,12 @@ public sealed partial class CollaborationServer : IAsyncDisposable
         switch (request.Action)
         {
             case "status":
+                if (request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("appVersion", out var appVersionValue) &&
+                    appVersionValue.ValueKind == JsonValueKind.String && appVersionValue.GetString() is { Length: > 0 and <= 64 } appVersion)
+                    lock (peerGate) remoteAppVersion = appVersion;
+                if (request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("displayName", out var nameValue) &&
+                    nameValue.ValueKind == JsonValueKind.String && nameValue.GetString() is { } name && DisplayNameWire.Valid(name))
+                    lock (peerGate) remoteDisplayName = name;
                 if (request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("supportsLivePreview", out var capability) && capability.ValueKind == JsonValueKind.True) LivePreview.AdvertisePeer();
                 if (request.Data.ValueKind == JsonValueKind.Object && request.Data.TryGetProperty("supportsPassivePreviewGeneration", out var passive) && passive.ValueKind == JsonValueKind.True) lock (peerGate) passivePeerSeen = clock.GetUtcNow();
                 MultiPeerDisplayRequest? display = null;
@@ -337,7 +754,8 @@ public sealed partial class CollaborationServer : IAsyncDisposable
                     }
                     if (valid) display = ExperimentalDisplayQueue?.Deliver(epoch);
                 }
-                return CollaborationProtocol.Element(new CollaborationStatus(previews.RemoteCaptureRequested, outgoing.Values.Take(2).Select(x => x.Manifest).ToArray(), clipboard.LocalEnabled) { CaptureMaxWidth = previews.RemoteCaptureMaxWidth, CaptureMaxHeight = previews.RemoteCaptureMaxHeight, PreviewRefreshSeconds = previews.RemoteCaptureRefreshSeconds, LivePreviewSupported = true, RequestedLivePreview = LivePreview.Demand, PassivePreviewGenerationSupported = true, CaptureRequestId = previews.RemoteCaptureRequestId, LocalPreviewSourceStatus = previews.LocalPreviewSourceStatus, DisplayRequest = display });
+                string? currentDisplayName; lock (peerGate) currentDisplayName = localDisplayName;
+                return CollaborationProtocol.Element(new CollaborationStatus(previews.RemoteCaptureRequested, outgoing.Values.Take(2).Select(x => x.Manifest).ToArray(), clipboard.LocalEnabled) { DisplayName = currentDisplayName, AppVersion = AppVersions.Current, PeerAppVersion = remoteAppVersion, CaptureMaxWidth = previews.RemoteCaptureMaxWidth, CaptureMaxHeight = previews.RemoteCaptureMaxHeight, PreviewRefreshSeconds = previews.RemoteCaptureRefreshSeconds, LivePreviewSupported = true, RequestedLivePreview = LivePreview.Demand, PassivePreviewGenerationSupported = true, CaptureRequestId = previews.RemoteCaptureRequestId, LocalPreviewSourceStatus = previews.LocalPreviewSourceStatus, DisplayRequest = display });
             case "display-complete": { var result = CollaborationProtocol.Parse<DisplayCommandResult>(request.Data); (ExperimentalDisplayQueue ?? throw new NotSupportedException("显示器控制未启用。 ")).Complete(result.Id, result.Status); return CollaborationProtocol.Element(true); }
             case "preview-request": { var demand = CollaborationProtocol.Parse<PreviewRequest>(request.Data); previews.SetRemoteRequested(demand.Enabled, demand.MaxWidth, demand.MaxHeight, demand.PreviewRefreshSeconds, demand.RequestId); return CollaborationProtocol.Element(true); }
             case "preview-source-status": previews.SetRemoteSource(CollaborationProtocol.Parse<PreviewSourceStatus>(request.Data)); return CollaborationProtocol.Element(true);
@@ -416,11 +834,23 @@ public sealed partial class CollaborationServer : IAsyncDisposable
     }
     public async Task StopAsync(CancellationToken ct = default)
     {
-        if (running is null) return;
-        livePreview?.Reset(); StopReverseShareTest(); running.Cancel(); listener?.Stop(); await accepting; await Task.WhenAll(clients.Values).WaitAsync(ct);
+        if (HasDisplayCandidate) await displayCandidateLifecycle.WaitAsync(ct);
+        try
+        {
+        if (running is null)
+        {
+            if (HasDisplayCandidate && !await CloseDisplayCandidateSessionAsync(ct))
+                throw new InvalidOperationException("显示器操作尚未确认，不能认为会话已安全结束。");
+            return;
+        }
+        var displaySettled = await livePreview.ResetAsync(ct);
+        StopReverseShareTest(); running.Cancel(); listener?.Stop(); await accepting; await Task.WhenAll(clients.Values).WaitAsync(ct);
         running.Dispose(); running = null; listener = null; certificate?.Dispose(); certificate = null;
         previews.InvalidatePeer(); clipboard.SetRemoteEnabled(false); Interlocked.Exchange(ref lastSeenTicks, 0);
         lock (peerGate) { passivePeerSeen = null; passivePeerToken = null; }
+        if (!displaySettled) throw new InvalidOperationException("显示器操作尚未确认，不能认为会话已安全结束。");
+        }
+        finally { if (HasDisplayCandidate) displayCandidateLifecycle.Release(); }
     }
-    public async ValueTask DisposeAsync() { await StopAsync(); clientLimit.Dispose(); }
+    public async ValueTask DisposeAsync() { await StopAsync(); clientLimit.Dispose(); displayCandidateLifecycle.Dispose(); }
 }

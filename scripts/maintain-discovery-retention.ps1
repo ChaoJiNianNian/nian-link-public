@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('discovery','fileless','diagnostics')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('discovery','fileless','fileless-peer','diagnostics')][string]$Mode,
     [Parameter(Mandatory)][ValidateSet('missing-previous','missing-pending')][string]$Action,
     [Parameter(Mandatory)][switch]$TestingOnly
 )

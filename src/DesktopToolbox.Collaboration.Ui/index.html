@@ -4,19 +4,19 @@
           <span class="nl-brand"><i data-lucide="panels-top-left" aria-hidden="true"></i></span>
           <div><div class="nl-name">年年互联</div><div class="nl-sub"><span class="nl-dot"></span><span data-connected>正在确认键鼠状态</span><button type="button" class="nl-inline-start cursor-interaction" data-start-sharing hidden disabled>启动共享</button></div></div>
         </div>
-        <button type="button" class="nl-iconbutton cursor-interaction" data-pin aria-label="固定小窗" aria-pressed="false" data-tooltip="固定小窗"><i data-lucide="pin" aria-hidden="true"></i></button>
-        <button type="button" class="nl-iconbutton cursor-interaction" data-collapse aria-label="收起到边缘" data-tooltip="收起到边缘"><i data-lucide="panel-right-close" aria-hidden="true"></i></button>
+        <button type="button" class="nl-iconbutton nl-labeled cursor-interaction" data-pin aria-label="固定小窗" aria-pressed="false" title="固定小窗"><i data-lucide="pin" aria-hidden="true"></i><span data-pin-label>固定</span></button>
+        <button type="button" class="nl-iconbutton nl-labeled cursor-interaction" data-collapse aria-label="收起到边缘" title="收起到边缘"><i data-lucide="panel-right-close" aria-hidden="true"></i><span>收起</span></button>
       </header>
       <div class="nl-device-choice" data-device-chooser hidden><label for="nl-device-picker">当前设备</label><select id="nl-device-picker" class="cursor-interaction" data-device-picker aria-label="选择互联设备"></select></div>
       <div class="nl-livebar">
-        <div class="nl-live-title"><i data-lucide="monitor-play" aria-hidden="true"></i><span data-live-title>Mac 实时画面</span></div>
-        <label class="nl-toggle-label cursor-interaction"><span data-live-state>已关闭</span><input class="nl-toggle cursor-interaction" type="checkbox" role="switch" data-preview-toggle aria-label="实时画面"></label>
+        <div class="nl-live-title"><i data-lucide="monitor-play" aria-hidden="true"></i><span data-live-title>对方画面</span><span class="nl-live-state" data-live-state>已关闭</span></div>
+        <label class="nl-toggle-label cursor-interaction"><input class="nl-toggle cursor-interaction" type="checkbox" role="switch" data-preview-toggle aria-label="实时画面"></label>
       </div>
       <div class="nl-preview-wrap" data-preview-wrap hidden>
-        <div class="nl-sourcebar"><span class="nl-source-label" data-source aria-label="预览范围：默认画面"><span>默认画面</span></span><span data-frame-state>等待画面</span></div>
         <button type="button" class="nl-preview cursor-interaction" data-enlarge aria-label="放大预览画面">
-          <div class="nl-screen" data-screen data-remote="Mac" data-source="desktop" role="img" aria-label="对方桌面实时画面"><img class="nl-screen-img" data-frame-image alt="" hidden><div class="nl-screen-status" data-frame-status>等待对方画面</div><span class="nl-framebadge" data-framebadge>Mac · 桌面</span><span class="nl-expandmark"><i data-lucide="expand" aria-hidden="true"></i></span></div>
+          <div class="nl-screen" data-screen data-remote="Mac" data-source="desktop" role="img" aria-label="对方桌面实时画面"><img class="nl-screen-img" data-frame-image alt="" hidden><div class="nl-screen-status" data-frame-status>等待对方画面</div><span class="nl-framebadge" data-framebadge hidden></span><span class="nl-expandmark"><i data-lucide="expand" aria-hidden="true"></i></span></div>
         </button>
+        <div class="nl-preview-foot"><span>默认画面</span><span data-frame-state></span></div>
       </div>
       <div class="nl-switches" aria-label="切换控制电脑">
         <button type="button" class="nl-switchbutton cursor-interaction" data-switch="Windows" aria-pressed="false"><i data-lucide="monitor" aria-hidden="true"></i><span data-win-label>切到 Windows</span></button>

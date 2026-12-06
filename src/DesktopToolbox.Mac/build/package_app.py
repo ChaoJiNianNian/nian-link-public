@@ -136,7 +136,7 @@ def preview_bundle_identity(bundle):
     with (bundle / 'Contents/Info.plist').open('rb') as stream:
         plist = plistlib.load(stream)
     bundle_id = plist.get('CFBundleIdentifier')
-    if bundle_id not in {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test', 'com.niannian.nianlink.discovery-test', 'com.niannian.nianlink.fileless-test'}:
+    if bundle_id not in {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test', 'com.niannian.nianlink.display-link-test', 'com.niannian.nianlink.discovery-test', 'com.niannian.nianlink.fileless-test'}:
         raise ValueError('Unexpected application bundle identity.')
     if (bundle / 'Contents/_CodeSignature').exists():
         raise ValueError('Preview identity must be calculated before signing.')
@@ -189,7 +189,7 @@ def verify_preview_archive(zipped, expected, bundle_id='com.niannian.nianlink'):
     host = zipped.read(prefix + 'Contents/MacOS/NianDeskLink')
     payload = helpers.preview_payload_sha256(rows, 'NianDeskLink.app', host)
     plist = plistlib.loads(zipped.read(prefix + 'Contents/Info.plist'))
-    if bundle_id not in {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test', 'com.niannian.nianlink.discovery-test', 'com.niannian.nianlink.fileless-test'} or plist.get('CFBundleIdentifier') != bundle_id:
+    if bundle_id not in {'com.niannian.nianlink', 'com.niannian.nianlink.multidevice-test', 'com.niannian.nianlink.display-link-test', 'com.niannian.nianlink.discovery-test', 'com.niannian.nianlink.fileless-test'} or plist.get('CFBundleIdentifier') != bundle_id:
         raise ValueError('The archive bundle identity is unexpected.')
     identity = helpers.derive_preview_executable_uuid(bundle_id, payload)
     if payload != expected['payloadSha256'] or identity != expected['executableUuid'] or helpers.macho_uuid(host)[1] != identity:
@@ -222,16 +222,20 @@ def read_isolated_assets(project, path, entry_project):
     return assets
 
 
-def bundle_identity(original, multi_device_test=False, discovery_test=False, fileless_test=False):
+def bundle_identity(original, multi_device_test=False, discovery_test=False, fileless_test=False, display_link_test=False):
     if original.get('CFBundleIdentifier') != 'com.niannian.nianlink':
         raise ValueError('Unexpected base application identity.')
     selected = dict(original)
-    if sum((multi_device_test, discovery_test, fileless_test)) > 1:
+    if sum((multi_device_test, discovery_test, fileless_test, display_link_test)) > 1:
         raise ValueError('Candidate identities are mutually exclusive.')
     if multi_device_test:
         selected['CFBundleIdentifier'] = 'com.niannian.nianlink.multidevice-test'
         selected['CFBundleName'] = '年年互联·多设备测试'
         selected['CFBundleDisplayName'] = '年年互联·多设备测试'
+    if display_link_test:
+        selected['CFBundleIdentifier'] = 'com.niannian.nianlink.display-link-test'
+        selected['CFBundleName'] = '年年互联·显示联动测试'
+        selected['CFBundleDisplayName'] = selected['CFBundleName']
     if discovery_test or fileless_test:
         selected['CFBundleIdentifier'] = 'com.niannian.nianlink.fileless-test' if fileless_test else 'com.niannian.nianlink.discovery-test'
         selected['CFBundleName'] = '年年互联·免文件测试' if fileless_test else '年年互联·发现测试'
@@ -247,6 +251,7 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--preview-control', action='store_true')
     parser.add_argument('--multi-device-test', action='store_true', help='Use a separate internal-test app identity.')
+    parser.add_argument('--display-link-test', action='store_true', help='Use the isolated display-link test app identity.')
     parser.add_argument('--discovery-test', action='store_true', help='Use the separate discovery candidate identity.')
     parser.add_argument('--fileless-test', action='store_true', help='Use the isolated fileless candidate identity.')
     parser.add_argument('--managed-fileless', action='store_true', help='Include managed fileless build inputs.')
@@ -254,12 +259,12 @@ def main():
     parser.add_argument('--discovery-bridge-sha256', help='SHA-256 of the already-signed discovery bridge.')
     parser.add_argument('--packages-dir', help='NuGet cache; defaults to the restore location recorded in project.assets.json')
     args = parser.parse_args()
-    if sum((args.preview_control, args.multi_device_test, args.discovery_test, args.fileless_test)) > 1:
+    if sum((args.preview_control, args.multi_device_test, args.display_link_test, args.discovery_test, args.fileless_test)) > 1:
         parser.error('Candidate modes are mutually exclusive.')
     if bool(args.discovery_test or args.fileless_test) != bool(args.discovery_bridge_sha256):
         parser.error('Discovery test and its signed bridge hash must be specified together.')
-    if bool(args.fileless_test) != bool(args.assets_file):
-        parser.error('Fileless test and its isolated restore graph must be specified together.')
+    if bool(args.fileless_test or args.display_link_test) != bool(args.assets_file):
+        parser.error('Fileless or display link test requires an isolated restore graph, and other modes must not supply it.')
     if args.managed_fileless and not args.fileless_test:
         parser.error('Managed fileless packaging requires fileless testing.')
     project = Path(__file__).resolve().parents[3]
@@ -273,7 +278,7 @@ def main():
     publish.relative_to(output)
     discovery_pin = require_discovery_bridge(publish, args.discovery_bridge_sha256) if args.discovery_test or args.fileless_test else None
     entry_project = project / ('src/NianLink.MacDiscoveryCandidate/NianLink.MacDiscoveryCandidate.csproj' if args.discovery_test or args.fileless_test else 'src/DesktopToolbox.Mac/DesktopToolbox.Mac.csproj')
-    assets = read_isolated_assets(project, args.assets_file, entry_project) if args.fileless_test else json.loads((entry_project.parent / 'obj/project.assets.json').read_text(encoding='utf-8-sig'))
+    assets = read_isolated_assets(project, args.assets_file, entry_project) if args.fileless_test or args.display_link_test else json.loads((entry_project.parent / 'obj/project.assets.json').read_text(encoding='utf-8-sig'))
     sources = collect_sources(project, assets, entry_project=entry_project.relative_to(project), fileless_test=True,
                               managed_fileless=args.managed_fileless) if args.fileless_test else None
     if args.discovery_test:
@@ -288,7 +293,7 @@ def main():
     if len(icon_bytes) < 16 or icon_bytes[:4] != b'icns' or int.from_bytes(icon_bytes[4:8], 'big') != len(icon_bytes):
         raise SystemExit('The Mac application icon has an invalid ICNS header.')
     with (mac / 'Assets/Info.plist').open('rb') as stream:
-        plist = bundle_identity(plistlib.load(stream), multi_device_test=args.multi_device_test, discovery_test=args.discovery_test, fileless_test=args.fileless_test)
+        plist = bundle_identity(plistlib.load(stream), multi_device_test=args.multi_device_test, discovery_test=args.discovery_test, fileless_test=args.fileless_test, display_link_test=args.display_link_test)
     if plist.get('CFBundleIconFile') != icon.name:
         raise SystemExit('CFBundleIconFile must identify the packaged application icon.')
     executable = publish / 'NianDeskLink'
@@ -359,7 +364,7 @@ def main():
             shutil.copy2(source, destination)
         packages.append({'id': runtime_id, 'version': framework['version'], 'license': 'MIT', 'licenseType': 'expression'})
     (notices / 'NuGet-licenses.json').write_text(json.dumps(packages, indent=2) + '\n', encoding='utf-8')
-    identity = apply_preview_payload_identity(bundle) if args.preview_control or args.multi_device_test or args.discovery_test or args.fileless_test else None
+    identity = apply_preview_payload_identity(bundle) if args.preview_control or args.multi_device_test or args.display_link_test or args.discovery_test or args.fileless_test else None
     if sources is None:
         sources = collect_sources(project, assets, entry_project=entry_project.relative_to(project))
     files = [{'path': file.relative_to(output).as_posix(), 'bytes': file.stat().st_size, 'sha256': digest(file)} for file in sorted(bundle.rglob('*')) if file.is_file()]
@@ -367,6 +372,9 @@ def main():
                 'sourceManifestScope': 'local restore-graph project trees, shared UI, and known build inputs observed at packaging time; not proof of build-time inputs or a reproducible build'}
     if args.multi_device_test:
         manifest['channel'] = 'multi-device-internal-test'
+        manifest['bundleIdentifier'] = plist['CFBundleIdentifier']
+    if args.display_link_test:
+        manifest['channel'] = 'display-link-internal-test'
         manifest['bundleIdentifier'] = plist['CFBundleIdentifier']
     if args.discovery_test or args.fileless_test:
         manifest['channel'] = 'fileless-internal-test' if args.fileless_test else 'discovery-internal-test'

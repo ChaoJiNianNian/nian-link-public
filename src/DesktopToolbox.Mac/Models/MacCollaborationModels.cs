@@ -16,6 +16,8 @@ public sealed record MacCollaborationSettings
     public int? WindowY { get; init; }
     public string DockEdge { get; init; } = "";
     public string ReceiveDirectory { get; init; } = "";
+    // Display name kept for the host: the stable PC- identity never changes, only its label does.
+    public string LocalDisplayName { get; init; } = "";
     public string[] SharedDirectories { get; init; } = [];
     public MacPendingSend? PendingSend { get; init; }
 }
@@ -46,6 +48,8 @@ public sealed record MacCollaborationSnapshot
     public TransferProgress? Transfer { get; init; }
     public IReadOnlyList<TransferReceipt> Receipts { get; init; } = [];
     public string Status { get; init; } = "等待连接Windows协同服务";
+    // Name the host chooses for itself (synced through the authenticated collaboration channel).
+    public string? PeerDisplayName { get; init; }
     public string? Error { get; init; }
 }
 

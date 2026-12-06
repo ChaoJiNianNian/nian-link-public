@@ -45,6 +45,12 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
     private int disposed;
     private readonly object disposalGate = new();
     private Task? disposalTask;
+#if DISPLAY_LINK_CANDIDATE
+    private Task? researchDisposalCleanup;
+    internal Task? ResearchDisposalCleanup => Volatile.Read(ref researchDisposalCleanup);
+    private Exception? researchDisposalCleanupError;
+    internal Exception? ResearchDisposalCleanupError => Volatile.Read(ref researchDisposalCleanupError);
+#endif
     private readonly System.Collections.Concurrent.ConcurrentBag<CancellationTokenSource> retiredCycles = [];
     private string? lastClipboardId;
     private readonly object clipboardRetrySync = new();
@@ -184,6 +190,23 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
         UpdateState(current => current with { Settings = current.Settings with { PreviewRefreshSeconds = seconds } }); Publish();
         await SaveSettingsAsync(ct);
     }
+    public async Task SetLocalDisplayNameAsync(string name, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+        var value = (name ?? "").Trim();
+        if (value.Length > 32) throw new ArgumentException("设备名称最多 32 个字符。");
+        if (value.Any(char.IsControl)) throw new ArgumentException("设备名称不能包含控制字符。");
+        UpdateState(current => current with { Settings = current.Settings with { LocalDisplayName = value } }); Publish();
+        await SaveSettingsAsync(ct);
+    }
+    /// <summary>Custom label sent to the host; pairing identity itself stays unchanged.</summary>
+    private string? WireLocalDisplayName()
+    {
+        var name = Snapshot.Settings.LocalDisplayName;
+        return name is { Length: >= 1 and <= 32 } && name == name.Trim() ? name : null;
+    }
+    private static string? WirePeerDisplayName(string? value) =>
+        value is { Length: >= 1 and <= 32 } && value == value.Trim() ? value : null;
     public async Task SetClipboardEnabledAsync(bool enabled, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
@@ -295,6 +318,9 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if(bundle is null)
         {
+#if DISPLAY_LINK_CANDIDATE
+            await StopResearchDisplayAsync();
+#endif
             await StopLiveUploadAsync();StopPreviewSessions("配对已移除，鼠标控制已停止");InvalidateCapturedPreview();
             if(client is not null){await client.DisposeAsync();client=null;paired=null;}
             Volatile.Write(ref remoteSupportsLivePreview,false);
@@ -303,6 +329,9 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
         }
         if (client is null || !ReferenceEquals(paired, bundle))
         {
+#if DISPLAY_LINK_CANDIDATE
+            if (client is not null && !ReferenceEquals(paired, bundle)) await StopResearchDisplayAsync();
+#endif
             if (client is not null) {await StopLiveUploadAsync();StopPreviewSessions("配对已变化，鼠标控制已停止");InvalidateCapturedPreview();await client.DisposeAsync();}
 #if NIAN_PREVIEW_TEST_HOOKS
             if (TestBeforeClientPublish is {} beforePublish) await beforePublish();
@@ -364,7 +393,7 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
         try
         {
                 var connection = await RequireClientAsync(ct);
-                var state = await connection.GetStatusAsync(ct,supportsLivePreview:liveCapture.IsSupported,supportsPassivePreviewGeneration:true);
+                var state = await connection.GetStatusAsync(ct,supportsLivePreview:liveCapture.IsSupported,supportsPassivePreviewGeneration:true,displayName:WireLocalDisplayName());
                 // A response from a replaced pairing must not publish capabilities or start capture.
                 if(!ReferenceEquals(connection,Volatile.Read(ref client)))return;
                 Volatile.Write(ref remoteSupportsLivePreview,state.LivePreviewSupported);
@@ -374,8 +403,12 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
                 await RefreshLocalSourceStatusAsync(connection,state.PassivePreviewGenerationSupported,ct);
                 await UpdateLiveUploadAsync(connection,state.RequestedLivePreview,ct);
                 UpdateState(current => current with { IsOnline = true, RemoteClipboardEnabled = state.RemoteClipboardEnabled,
+                    PeerDisplayName = WirePeerDisplayName(state.DisplayName) ?? current.PeerDisplayName,
                     ReceiveSetupRequired = state.PendingTransfers.Count > 0 && string.IsNullOrWhiteSpace(current.Settings.ReceiveDirectory),
                     ReceiveError = state.PendingTransfers.Count == 0 ? null : current.ReceiveError, Error = null });
+#if DISPLAY_LINK_CANDIDATE
+                await PollResearchDisplayAsync(connection, ct);
+#endif
                 var generation = previewGeneration;
                 var viewing = snapshot.Settings.PreviewEnabled;
                 var sharing = snapshot.Settings.ShareScreenEnabled;
@@ -559,14 +592,43 @@ public sealed partial class MacCollaborationService : IAsyncDisposable
 
         // Publish the task before executing cleanup, and never execute a cleanup
         // callback under disposalGate. Every caller observes the same outcome.
+#if DISPLAY_LINK_CANDIDATE
+        var displayStop = StopResearchDisplayAsync();
+        if (displayStop.IsCompletedSuccessfully && !displayStop.Result)
+            completion.TrySetException(new InvalidOperationException("显示器操作尚未确认结束，请检查实际画面。"));
+        researchDisposalCleanup = Task.Run(() => CompleteDisposalAsync(completion));
+#else
         _ = CompleteDisposalAsync(completion);
+#endif
         return new ValueTask(completion.Task);
     }
     private async Task CompleteDisposalAsync(TaskCompletionSource completion)
     {
-        try { await DisposeCoreAsync(); completion.TrySetResult(); }
-        catch (OperationCanceledException ex) { completion.TrySetCanceled(ex.CancellationToken); }
-        catch (Exception ex) { completion.TrySetException(ex); }
+        try
+        {
+#if DISPLAY_LINK_CANDIDATE
+            var displayStopped = await StopResearchDisplayAsync();
+#endif
+            await DisposeCoreAsync();
+#if DISPLAY_LINK_CANDIDATE
+            if (!displayStopped || ResearchDisplayFault) throw new InvalidOperationException("显示器操作尚未确认结束，请检查实际画面。");
+#endif
+            completion.TrySetResult();
+        }
+        catch (OperationCanceledException ex)
+        {
+#if DISPLAY_LINK_CANDIDATE
+            Volatile.Write(ref researchDisposalCleanupError, ex);
+#endif
+            completion.TrySetCanceled(ex.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+#if DISPLAY_LINK_CANDIDATE
+            Volatile.Write(ref researchDisposalCleanupError, ex);
+#endif
+            completion.TrySetException(ex);
+        }
     }
     private async Task DisposeCoreAsync()
     {

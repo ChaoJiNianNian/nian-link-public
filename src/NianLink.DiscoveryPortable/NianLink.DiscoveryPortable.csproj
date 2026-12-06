@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms>
@@ -10,9 +11,14 @@
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <DefineConstants>$(DefineConstants);DISCOVERY_PORTABLE;NIAN_MULTIDEVICE_UI</DefineConstants>
+    <DefineConstants Condition="'$(MultiDeviceDisplayTest)' == 'true' Or '$(NianProductBuild)' == 'true'">$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants>
     <DefineConstants Condition="'$(NianFilelessPairingCandidate)' == 'true'">$(DefineConstants);FILELESS_PAIRING_CANDIDATE</DefineConstants>
+    <DefineConstants Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants>
+    <DefineConstants Condition="'$(NianProductBuild)' == 'true'">$(DefineConstants);PEER_LOCAL_REVOCATION_PRODUCT</DefineConstants>
     <DefineConstants Condition="'$(NianFilelessPairingCandidate)' == 'true' And '$(NianFilelessPairingIsolatedTest)' == 'true' And '$(NianPairingDiagnostics)' == 'true'">$(DefineConstants);FILELESS_PAIRING_DIAGNOSTICS</DefineConstants>
     <DefineConstants Condition="'$(NianPeerEmergencyResearch)' == 'true'">$(DefineConstants);NIAN_PEER_EMERGENCY_RESEARCH</DefineConstants>
+    <DefineConstants Condition="'$(NianProductBuild)' == 'true'">$(DefineConstants);PRODUCT_INSTALL</DefineConstants>
+    <DefineConstants Condition="'$(NianProductQa)' == 'true'">$(DefineConstants);PRODUCT_QA</DefineConstants>
   </PropertyGroup>
   <Target Name="RequireIsolatedEmergencyResearchOutput" BeforeTargets="PrepareForBuild" Condition="'$(NianPeerEmergencyResearch)' == 'true'">
     <Error Condition="'$(UseArtifactsOutput)' != 'true' Or '$(ArtifactsPath)' == ''" Text="Emergency research requires a separate artifacts output directory." />
@@ -20,6 +26,38 @@
     <Error Condition="!$([System.String]::Copy('$(EmergencyResearchAbsolute)').StartsWith('$(EmergencyResearchRoot)', System.StringComparison.OrdinalIgnoreCase))" Text="Emergency research artifacts must be below tests/.work." />
   </Target>
   <ItemGroup Condition="'$(NianFilelessPairingCandidate)' == 'true' And '$(NianFilelessPairingIsolatedTest)' == 'true'"><AssemblyMetadata Include="NianFilelessPairingCandidate" Value="true" /></ItemGroup>
+  <ItemGroup Condition="'$(MultiDeviceDisplayTest)' == 'true' And '$(MultiDeviceCandidate)' == 'true'"><AssemblyMetadata Include="NianDisplayLinkCandidate" Value="true" /></ItemGroup>
+  <!-- Device package pins are supplied only by the isolated package builder. -->
+  <ItemGroup Condition="'$(NianDevicePackageBuildId)' != ''"><AssemblyMetadata Include="NianDevicePackageBuildId" Value="$(NianDevicePackageBuildId)" /></ItemGroup>
+  <ItemGroup Condition="'$(NianDevicePackageRole)' != ''"><AssemblyMetadata Include="NianDevicePackageRole" Value="$(NianDevicePackageRole)" /></ItemGroup>
+  <ItemGroup Condition="'$(NianProductBuild)' == 'true'"><AssemblyMetadata Include="NianProductBuild" Value="true" /></ItemGroup>
+  <ItemGroup Condition="'$(NianProductFilelessPairing)' == 'true'"><AssemblyMetadata Include="NianProductFilelessPairing" Value="true" /></ItemGroup>
+  <ItemGroup Condition="'$(NianDevicePackageWindowsSha256)' != ''"><AssemblyMetadata Include="NianDevicePackageWindowsSha256" Value="$(NianDevicePackageWindowsSha256)" /></ItemGroup>
+  <ItemGroup Condition="'$(NianDevicePackageMacSha256)' != ''"><AssemblyMetadata Include="NianDevicePackageMacSha256" Value="$(NianDevicePackageMacSha256)" /></ItemGroup>
+  <Target Name="ValidateDevicePackageBuildMetadata" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(NianProductBuild)' == 'true' And '$(NianDevicePackageRole)' == ''" Text="Product launch requires an identified role." />
+    <Error Condition="'$(NianProductFilelessPairing)' == 'true' And ('$(NianProductBuild)' != 'true' Or '$(NianFilelessPairingCandidate)' != 'true' Or '$(NianFilelessPairingIsolatedTest)' == 'true' Or '$(NianPairingDiagnostics)' == 'true')" Text="Product fileless pairing requires the product build and cannot include isolated test or diagnostics options." />
+    <Error Condition="'$(NianDevicePackageRole)' != '' And (('$(NianDevicePackageRole)' != 'Host' And '$(NianDevicePackageRole)' != 'Peer') Or '$(NianDevicePackageBuildId)' == '' Or ('$(NianProductBuild)' != 'true' And ('$(NianFilelessPairingCandidate)' != 'true' Or '$(NianFilelessPairingIsolatedTest)' != 'true')))" Text="Device package role requires an identified product or isolated fileless candidate and must be Host or Peer." />
+    <Error Condition="'$(NianProductBuild)' == 'true' And ('$(MultiDeviceDisplayTest)' == 'true' Or '$(NianFilelessPairingIsolatedTest)' == 'true' Or '$(NianPeerLocalRevocationResearch)' == 'true' Or '$(NianPeerEmergencyResearch)' == 'true' Or '$(NianFenceResearchIsolatedTest)' == 'true' Or '$(NianEdgeCapabilityResearch)' == 'true')" Text="Product builds cannot include isolated test or research features." />
+    <Error Condition="'$(NianDevicePackageBuildId)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(NianDevicePackageBuildId)', '^[0-9A-F]{64}$'))" Text="Device package build ID must be an uppercase SHA-256." />
+    <Error Condition="'$(NianDevicePackageWindowsSha256)' != '' And (!$([System.Text.RegularExpressions.Regex]::IsMatch('$(NianDevicePackageWindowsSha256)', '^[0-9A-F]{64}$')) Or '$(NianDevicePackageBuildId)' == '')" Text="Windows device package digest requires a valid build ID and uppercase SHA-256." />
+    <Error Condition="'$(NianDevicePackageMacSha256)' != '' And (!$([System.Text.RegularExpressions.Regex]::IsMatch('$(NianDevicePackageMacSha256)', '^[0-9A-F]{64}$')) Or '$(NianDevicePackageBuildId)' == '')" Text="Mac device package digest requires a valid build ID and uppercase SHA-256." />
+  </Target>
+  <Target Name="ValidateProductQaIsolation" BeforeTargets="PrepareForBuild" Condition="'$(NianProductQa)' == 'true'">
+    <Error Condition="'$(NianProductBuild)' != 'true' Or '$(NianProductQaRoot)' == '' Or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(NianProductQaId)', '^[a-f0-9]{32}$'))" Text="Product QA requires the product build, a dedicated QA directory and a lowercase 32-digit QA identity." />
+    <PropertyGroup>
+      <ProductQaAbsolute>$([System.IO.Path]::GetFullPath('$(NianProductQaRoot)'))</ProductQaAbsolute>
+      <ProductQaAllowed>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../tests/.work/'))</ProductQaAllowed>
+    </PropertyGroup>
+    <Error Condition="!$([System.String]::Copy('$(ProductQaAbsolute)').StartsWith('$(ProductQaAllowed)', System.StringComparison.OrdinalIgnoreCase))" Text="Product QA data must be below this source tree's isolated tests/.work directory." />
+  </Target>
+  <Target Name="RejectQaSettingsInProduct" BeforeTargets="PrepareForBuild" Condition="'$(NianProductQa)' != 'true'">
+    <Error Condition="'$(NianProductQaId)' != '' Or '$(NianProductQaRoot)' != ''" Text="QA settings are not accepted by a normal product build." />
+  </Target>
+  <ItemGroup Condition="'$(NianProductQa)' == 'true'">
+    <AssemblyMetadata Include="NianProductQaId" Value="$(NianProductQaId)" />
+    <AssemblyMetadata Include="NianProductQaRoot" Value="$(NianProductQaRoot)" />
+  </ItemGroup>
   <ItemGroup Condition="'$(NianFilelessPairingCandidate)' == 'true' And '$(NianFilelessPairingIsolatedTest)' == 'true' And '$(NianPairingDiagnostics)' == 'true'"><AssemblyMetadata Include="NianPairingDiagnostics" Value="true" /></ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../DesktopToolbox.DeskLink/DesktopToolbox.DeskLink.csproj" />

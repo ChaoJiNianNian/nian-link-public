@@ -4,7 +4,7 @@ using DesktopToolbox.DeskLink.Coordination;
 namespace DesktopToolbox.Windows.DeskSwitch;
 
 /// <summary>Maps the multi-device executor to a separately owned Windows display helper.</summary>
-public sealed class WindowsMultiDisplayDevice : IMultiPeerDisplayDevice
+public sealed class WindowsMultiDisplayDevice : IMultiPeerDisplayDevice, IDisplayOperationLifetime
 {
     private readonly IDisplayBridge bridge;
     private readonly Func<string, uint, CancellationToken, Task<string>> prepareConfiguration;
@@ -12,6 +12,10 @@ public sealed class WindowsMultiDisplayDevice : IMultiPeerDisplayDevice
     private readonly string approvedMonitor, localMonitor;
     private readonly object sync = new();
     private (string Monitor, uint Input)? observed;
+    public bool HasUnresolvedOperation => bridge is IDisplayOperationLifetime { HasUnresolvedOperation: true };
+    public bool IsBoundToLocalScreen(string screenId, string localMonitorId) =>
+        string.Equals(approvedMonitor, screenId, StringComparison.Ordinal) &&
+        string.Equals(localMonitor, localMonitorId, StringComparison.Ordinal);
 
     public WindowsMultiDisplayDevice(SafeDisplayBridgeProcess bridge, string approvedMonitor, string localMonitor,
         Func<string, uint, CancellationToken, Task<string>> prepareConfiguration, Func<bool> visiblePathConfirmed)

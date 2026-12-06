@@ -43,3 +43,22 @@ Windows 构建回归还包含 MultiDevice.Windows.Tests：使用短暂的本地 
 独立项目包含 `tests/DeskLink.Tests`、`tests/StandaloneSettings.Tests`、`tests/PortOwnership.Tests`、`tests/PairingExport.Tests`、`tests/LanAddress.Tests`、`tests/Shutdown.Tests` 及 `tests/ui` 等测试。已有结果仅证明对应版本、平台和测试边界；Mac 测试在 Windows 文件权限上存在已记录失败，不能写成全部通过。开发时请先检查对应项目与测试脚本，使用合成数据，并确保构建互斥和隔离目录。
 
 绝不要把配对 JSON、证书、私钥、token、用户剪贴板、收件文件、真实局域网地址、日志或个人目录打入源码包。测试应使用独立身份和合成数据。实际签名、公证、版权及完整对应源码的核验是单独的发布前工作。
+
+
+## 当前构建线（2026-11-20 冻结）
+
+产品只保留两条构建线；其余候选工程冻结，只用于历史回归，不再新增功能：
+
+| 构建线 | 命令 | 说明 |
+|---|---|---|
+| Mac 被控端 | `scripts/build-mac-product.sh <版本> [--no-install]` | 发布 + 组装 .app + Developer ID 签名；默认安装到 /Applications，`--no-install` 只构建 |
+| Windows 主控（正式） | Windows 机器上 `scripts/build-consumer-windows.ps1` | 需要离线 NuGet 缓存、经签名校验的 Inno Setup、上一版 bundle |
+| Windows 主控（开发快验） | `dotnet publish src/NianLink.DiscoveryPortable/NianLink.DiscoveryPortable.csproj -c Release -r win-x64 --self-contained true` | 产品参数见脚本内注释；产物整目录替换安装目录后以 `--product` 启动 |
+
+冻结的候选工程（不删，避免破坏历史测试）：`NianLink.CandidateDiscovery`、`NianLink.MacResponderCandidate`、`NianLink.Windows`（一对一版）、`NianLink.MultiDevice.Shared`（仍被产品引用）。
+
+发布版本号由构建命令的 `-p:Version=` 传入（例如 0.2.23）；csproj 内的默认 `Version` 不是发布版本，不要用它判断安装包版本。
+
+部署规则：**必须整目录替换** `App`，不得只替换单个 DLL。不同版本发布会让程序集引用版本不一致，启动即报 `FileNotFoundException`（已在多设备主控上实际发生）。
+
+多设备模式下的切换提示只反映键鼠结果；旧的一对一显示联动回执不再作为切屏失败判据，显示器切源由主控直接经 DDC 下发并以实际画面为准。

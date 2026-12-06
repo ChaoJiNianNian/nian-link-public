@@ -28,7 +28,7 @@ internal sealed class DiscoveryUiLifetime<T> where T : class, IAsyncDisposable
         lock (gate)
         {
             if (retired || poisoned || pendingStop is not null || pendingStart is not null || current is not null)
-                throw new InvalidOperationException("Discovery is unavailable or already running.");
+                throw new InvalidOperationException("设备发现服务不可用，或已经在运行。");
             captured = ++generation;
             cancellation = new CancellationTokenSource();
             runningCancellation = cancellation;
@@ -45,7 +45,7 @@ internal sealed class DiscoveryUiLifetime<T> where T : class, IAsyncDisposable
         try
         {
             cancellation.Token.ThrowIfCancellationRequested();
-            run = await factory(cancellation.Token).ConfigureAwait(false) ?? throw new InvalidOperationException("Discovery did not start.");
+            run = await factory(cancellation.Token).ConfigureAwait(false) ?? throw new InvalidOperationException("设备发现服务未能启动。");
             bool accepted;
             lock (gate)
             {

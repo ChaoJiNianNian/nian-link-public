@@ -5,6 +5,47 @@ namespace DeskLink.Tests;
 public sealed class CollaborationTransportTests
 {
     [Fact]
+    public async Task DisplayNamesSynchronizeWithoutChangingAuthenticatedDeviceIdentity()
+    {
+        using var folder = new TestFolder();
+        await using var control = CreateControl(folder.Path); await control.StartAsync();
+        await using var server = new CollaborationServer(new() { ProfileDirectory = folder.Path, Port = 0 });
+        await server.StartAsync();
+        var bundle = control.CreatePairingBundle("127.0.0.1", "Win-PC", "My-Mac");
+        await using var client = new CollaborationClient(bundle, true, server.Port);
+        server.SetLocalDisplayName("笔记本");
+        var status = await client.GetStatusAsync(displayName: "台式机");
+        Assert.Equal("笔记本", status.DisplayName);
+        Assert.Equal("台式机", server.RemoteDisplayName);
+        server.SetLocalDisplayName("办公本");
+        Assert.Equal("办公本", (await client.GetStatusAsync(displayName: "家用台式机")).DisplayName);
+        Assert.Equal("家用台式机", server.RemoteDisplayName);
+        Assert.Equal("My-Mac", bundle.MacName);
+        await using var unapproved = new CollaborationClient(bundle with { Token = Convert.ToBase64String(new byte[32]) }, true, server.Port);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => unapproved.GetStatusAsync(displayName: "伪造"));
+        Assert.Equal("家用台式机", server.RemoteDisplayName);
+    }
+#if PEER_LOCAL_REVOCATION_RESEARCH
+    [Fact]
+    public async Task DisposalCancelsAndDrainsEarlierNetworkRequest()
+    {
+        using var folder = new TestFolder();
+        await using var control = CreateControl(folder.Path); await control.StartAsync();
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var client = new CollaborationClient(control.CreatePairingBundle("127.0.0.1", "Win-PC", "My-Mac"), true, port);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = client.GetStatusAsync(cancellation.Token);
+        using var socket = await listener.AcceptSocketAsync(cancellation.Token);
+        var firstBytes = new byte[16];
+        Assert.True(await socket.ReceiveAsync(firstBytes, System.Net.Sockets.SocketFlags.None, cancellation.Token) > 0);
+        await client.DisposeAsync();
+        Assert.True(request.IsCompleted);
+        await Assert.ThrowsAnyAsync<Exception>(() => request.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+#endif
+    [Fact]
     public async Task RemoteDisplayWorkerOnlyAdvertisesAndExecutesWhileExplicitlyAllowed()
     {
         using var folder = new TestFolder(); await using var control = CreateControl(folder.Path); await control.StartAsync();

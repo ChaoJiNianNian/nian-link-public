@@ -1,10 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWPF>true</UseWPF><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <PropertyGroup><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWPF>true</UseWPF><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><DefineConstants>$(DefineConstants);PEER_LIFECYCLE_TESTS</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'"><DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'"><DefineConstants>$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true' And '$(NianFilelessPairingCandidate)' == 'true' And '$(NianFilelessPairingIsolatedTest)' == 'true'"><DefineConstants>$(DefineConstants);RESEARCH_HIGH_LEVEL_PAIRING</DefineConstants></PropertyGroup>
+  <ItemGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <ProjectReference Include="../../src/NianLink.DiscoveryPortable/NianLink.DiscoveryPortable.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'">
+    <Compile Include="../../src/NianLink.MultiDevice/FixedAnchorConfiguration.cs" Link="FixedAnchorConfiguration.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/WindowsDisplayAnchor.cs" Link="WindowsDisplayAnchor.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DesktopToolbox.Windows/DesktopToolbox.Windows.csproj" />
     <ProjectReference Include="../../src/NianLink.CandidateDiscovery/NianLink.CandidateDiscovery.csproj" />
     <Compile Include="../../src/NianLink.MultiDevice/PairingReviewGuard.cs" Link="PairingReviewGuard.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/DiscoveryUiLifetime.cs" Link="DiscoveryUiLifetime.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/AutoDiscoveryScanGate.cs" Link="AutoDiscoveryScanGate.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/AutoConnectionPolicy.cs" Link="AutoConnectionPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerDiscoveryNetworkPolicy.cs" Link="PeerDiscoveryNetworkPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/AsyncSingleFlight.cs" Link="AsyncSingleFlight.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerDataRetirement.cs" Link="PeerDataRetirement.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerConnectionLifecycle.cs" Link="PeerConnectionLifecycle.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/MultiDeviceDisplaySelection.cs" Link="MultiDeviceDisplaySelection.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/MultiDeviceDisplayTopologyDraft.cs" Link="MultiDeviceDisplayTopologyDraft.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/DisplayModePolicy.cs" Link="DisplayModePolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/CandidateDisplayConfiguration.cs" Link="CandidateDisplayConfiguration.cs" />
+    <Compile Include="../../src/NianLink.Windows/DisplayInputSelection.cs" Link="DisplayInputSelection.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1"><PrivateAssets>all</PrivateAssets></PackageReference>

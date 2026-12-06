@@ -47,8 +47,9 @@ public sealed class MultiDeviceMiniService : IMiniCollaborationService, IAsyncDi
             if ((await runtime.ReadPreviewAsync(token)).HasSession) throw new InvalidOperationException("请先归还预览中的键鼠，再选择其他设备。");
             if (selected is { } old) await runtime.SetPreviewRequestedAsync(old, false, token);
             await DisposePreparedAsync();
-            selected = name; previewRequest = null; previewRenewed = 0; previewEnabled = false;
-            Volatile.Write(ref snapshot, Snapshot with { SelectedDevice = name, PreviewEnabled = false, Preview = PreviewFrame.Off(), RemotePreviewSourceStatus = null });
+            selected = name; previewRequest = null; previewRenewed = 0;
+            previewEnabled = (await runtime.GetFileSettingsAsync(name, token)).ViewPreviewEnabled;
+            Volatile.Write(ref snapshot, Snapshot with { SelectedDevice = name, PreviewEnabled = previewEnabled, Preview = PreviewFrame.Off(), RemotePreviewSourceStatus = null });
         }
         finally { gate.Release(); }
         DeviceSelected?.Invoke(name); Notify();
@@ -112,7 +113,7 @@ public sealed class MultiDeviceMiniService : IMiniCollaborationService, IAsyncDi
     }
     public void SetPreviewVisible(bool value, bool highResolution = false) { visible = value; this.highResolution = highResolution; }
     public async Task SetPreviewEnabledAsync(bool enabled, CancellationToken token = default)
-    { await gate.WaitAsync(token); try { ThrowIfDisposed(); RequireSelected(); previewEnabled = enabled; previewRequest = null; previewRenewed = 0; } finally { gate.Release(); } await RefreshAsync(token); }
+    { await gate.WaitAsync(token); try { ThrowIfDisposed(); var peer = RequireSelected(); await runtime.SetPreviewPreferencesAsync(peer, enabled, null, token); previewEnabled = enabled; previewRequest = null; previewRenewed = 0; } finally { gate.Release(); } await RefreshAsync(token); }
     public async Task SetPreviewRefreshSecondsAsync(int seconds, CancellationToken token = default)
     { var peer = RequireSelected(); await runtime.SetPreviewRefreshSecondsAsync(peer, seconds, token); await RefreshAsync(token); }
     public async Task SetClipboardEnabledAsync(bool enabled, CancellationToken token = default)

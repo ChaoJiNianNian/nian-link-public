@@ -674,7 +674,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_credentials_are_rejected_without_echoing_content(self):
         for payload in (b'-----BEGIN ' + b'PRIVATE KEY-----', b'ghp_' + b'a' * 36,
-                        b'192.168.' + b'31.255'):
+                        b'192.168.' + b'31.218'):
             with self.subTest(payload=payload), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 self.fixture(root, 'src/Core/code.cs', payload)

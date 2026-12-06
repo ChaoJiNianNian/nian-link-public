@@ -5,7 +5,14 @@ public interface IKeyboardHandoffControl
     Task<NativeControlReply> GetStateAsync(CancellationToken cancellationToken);
     Task<NativeControlReply> SwitchAsync(string computer, CancellationToken cancellationToken);
 }
-public sealed record DisplaySwitchOutcome(string Status, string? Error = null);
+public sealed record DisplaySwitchOutcome(string Status, string? Error = null)
+{
+#if DISPLAY_LINK_CANDIDATE
+    // Internal evidence only: an accepted write can otherwise also mean the
+    // bounded wait expired while the native operation is still in flight.
+    internal bool DriverFinished { get; init; }
+#endif
+}
 public interface IUnifiedDisplayControl
 {
     Task<DisplaySwitchOutcome> ApplyAsync(string computer, CancellationToken cancellationToken);

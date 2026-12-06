@@ -8,6 +8,20 @@ namespace DesktopToolbox.Mac.Views;
 
 public sealed partial class MacCollaborationControl
 {
+    /// <summary>
+    /// Restores the mini window from its collapsed edge strip. The "打开互联小窗" action used to only
+    /// call Show/Activate, so a collapsed window could never be recovered from the main window.
+    /// </summary>
+    internal void ExpandFromCollapsed()
+    {
+        if (!collapsed || disposed) return;
+        collapsed = false;
+        var expanded = MacPreviewPresentation.MiniSize(service.Snapshot.Settings.PreviewEnabled, detached?.IsVisible == true);
+        requested = new Size(expanded.Width, expanded.Height);
+        RefreshViewerVisibility();
+        LayoutRequested?.Invoke();
+    }
+
     private async Task<object?> DispatchActionAsync(MacWebRequest request)
     {
         var value = request.Payload; var ct = lifetime.Token;

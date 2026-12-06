@@ -10,7 +10,7 @@ public sealed class MacCollaborationSettingsTests
     {
         var settings = new MacCollaborationSettings();
         Assert.False(settings.PreviewEnabled);
-        Assert.Equal(30, settings.PreviewRefreshSeconds);
+        Assert.Equal(1, settings.PreviewRefreshSeconds);
         Assert.False(settings.ClipboardEnabled);
         Assert.Empty(settings.SharedDirectories);
         Assert.Empty(settings.ReceiveDirectory);

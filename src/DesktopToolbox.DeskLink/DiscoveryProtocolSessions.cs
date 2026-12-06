@@ -14,22 +14,26 @@ public sealed class DiscoveryScanSession : IDisposable
 {
     private readonly DiscoveryNetworkBinding binding;
     private readonly DiscoveryScanState state;
-    private DiscoveryScanSession(DiscoveryNetworkBinding binding, TimeSpan duration, Func<DateTimeOffset>? clock)
+    private DiscoveryScanSession(DiscoveryNetworkBinding binding, TimeSpan duration, Func<DateTimeOffset>? clock, bool preserveLiveCandidates)
     {
         this.binding = binding;
         var selected = binding.Interface;
-        state = new(new DiscoverySubnet(selected.Address, selected.Mask), selected.Index, duration, clock);
+        state = new(new DiscoverySubnet(selected.Address, selected.Mask), selected.Index, duration, clock, preserveLiveCandidates);
     }
     public static DiscoveryScanSession Create(DiscoveryNetworkBinding binding, TimeSpan duration)
-        => CreateCore(binding, duration, false, null);
+        => CreateCore(binding, duration, false, null, false);
+    public static DiscoveryScanSession CreatePreservingCandidates(DiscoveryNetworkBinding binding, TimeSpan duration)
+        => CreateCore(binding, duration, false, null, true);
     public bool IsBoundTo(DiscoveryNetworkBinding candidate) => ReferenceEquals(binding, candidate);
     internal static DiscoveryScanSession ForTest(DiscoveryNetworkBinding binding, TimeSpan duration, Func<DateTimeOffset> clock)
-        => CreateCore(binding, duration, true, clock);
-    private static DiscoveryScanSession CreateCore(DiscoveryNetworkBinding binding, TimeSpan duration, bool test, Func<DateTimeOffset>? clock)
+        => CreateCore(binding, duration, true, clock, false);
+    internal static DiscoveryScanSession ForPreservingCandidatesTest(DiscoveryNetworkBinding binding, TimeSpan duration, Func<DateTimeOffset> clock)
+        => CreateCore(binding, duration, true, clock, true);
+    private static DiscoveryScanSession CreateCore(DiscoveryNetworkBinding binding, TimeSpan duration, bool test, Func<DateTimeOffset>? clock, bool preserveLiveCandidates)
     {
         ArgumentNullException.ThrowIfNull(binding);
         if ((!test && !binding.IsLive) || !binding.IsStillAvailable()) throw new InvalidOperationException("Approved network is unavailable.");
-        return new(binding, duration, clock);
+        return new(binding, duration, clock, preserveLiveCandidates);
     }
     public byte[] CreateQuery()
     {

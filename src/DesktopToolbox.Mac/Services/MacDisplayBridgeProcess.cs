@@ -3,11 +3,12 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using DesktopToolbox.Mac.Services.Display;
+using DesktopToolbox.DeskLink.Coordination;
 
 namespace DesktopToolbox.Mac.Services;
 
 /// <summary>Each DDC request owns one child; cancellation and disposal confirm its exit before allowing another.</summary>
-public sealed class MacDisplayBridgeProcess : IMacDisplayControl, IAsyncDisposable
+public sealed class MacDisplayBridgeProcess : IMacDisplayControl, IDisplayOperationLifetime, IAsyncDisposable
 {
     private readonly string executable;
     private readonly TimeSpan timeout;
@@ -31,6 +32,7 @@ public sealed class MacDisplayBridgeProcess : IMacDisplayControl, IAsyncDisposab
     internal MacDisplayBridgeProcess(string executable, TimeSpan timeout, IReadOnlyList<string> bootstrapArguments) : this(executable, timeout) => this.bootstrapArguments = bootstrapArguments.ToArray();
     internal IReadOnlyList<int> OwnedChildIds { get { lock (sync) return children.Select(child => child.Id).ToArray(); } }
     public bool HasUnfinishedChildren { get { lock (sync) { PruneExitedChildren(); return stopping || children.Count != 0; } } }
+    public bool HasUnresolvedOperation => HasUnfinishedChildren;
     public async Task<IReadOnlyList<MacDisplayDescriptor>> ListAsync(CancellationToken cancellationToken = default) =>
         (await RequestAsync("list", null, null, cancellationToken)).Displays ?? throw new IOException("Display bridge omitted its display list.");
     public async Task<MacDisplayReadResult> ReadInputAsync(MacDisplayIdentity identity, CancellationToken cancellationToken = default) =>

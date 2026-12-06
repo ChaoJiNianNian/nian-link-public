@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using DesktopToolbox.DeskLink.Coordination;
 
 namespace DesktopToolbox.Windows.DeskSwitch;
 
 /// <summary>Runs one owned display helper at a time and retains a child whose exit is unconfirmed.</summary>
-public sealed class SafeDisplayBridgeProcess : IDisplayBridge
+public sealed class SafeDisplayBridgeProcess : IDisplayBridge, IDisplayOperationLifetime
 {
     private readonly string executable;
     private readonly string[] prefix;
@@ -24,6 +25,7 @@ public sealed class SafeDisplayBridgeProcess : IDisplayBridge
 
     internal int? OwnedChildId { get { lock (sync) return owned?.Id; } }
     public bool HasUnfinishedChild { get { lock (sync) { PruneExited(); return running || owned is not null; } } }
+    public bool HasUnresolvedOperation => HasUnfinishedChild;
 
     public async Task<DisplayMonitorInfo[]> ListAsync(CancellationToken cancellationToken) =>
         JsonSerializer.Deserialize<DisplayMonitorInfo[]>(await RunAsync(["--list"], cancellationToken), Json)

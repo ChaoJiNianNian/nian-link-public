@@ -75,6 +75,10 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             CheckDeadline();
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(identity, receipt?.StageId, ct).ConfigureAwait(false);
+            await RejectResearchHistoryTokenLockedAsync(value.Token, ct).ConfigureAwait(false);
+#endif
             await RejectAbortedHistoricalIdentityAsync(identity, ct).ConfigureAwait(false);
             await EnsurePairingHistoryCapacityAsync(ct).ConfigureAwait(false);
             var reservation = await ReadReservationAsync(ct).ConfigureAwait(false);
@@ -146,6 +150,13 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var pending = await ReadPendingAsync(ct);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            if (pending is not null)
+            {
+                await RejectResearchHistoryIdentityLockedAsync(pending.Identity, null, ct).ConfigureAwait(false);
+                await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+            }
+#endif
             if (pending is null || pending.Identity != identity || !DigestMatches(pending.InvitationDigest, digest)) return false;
             RejectExistingReadyEvidence();
             RejectExistingPromotionEvidence();

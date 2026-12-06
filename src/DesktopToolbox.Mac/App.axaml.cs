@@ -16,7 +16,11 @@ public sealed partial class App : Application
 {
     public override void Initialize()
     {
-#if FILELESS_PAIRING_CANDIDATE
+#if NIAN_MAC_PRODUCT
+        Name = "年年互联";
+#elif DISPLAY_LINK_CANDIDATE
+        Name = "年年互联·显示联动测试";
+#elif FILELESS_PAIRING_CANDIDATE
         Name = "年年互联·免文件测试";
 #elif DISCOVERY_CANDIDATE
         Name = "年年互联·发现测试";
@@ -47,7 +51,11 @@ public sealed partial class App : Application
             {ScheduleStartupFailure(desktop,failure);base.OnFrameworkInitializationCompleted();return;}
 #endif
 #if MULTI_DEVICE_CANDIDATE
-#if FILELESS_PAIRING_CANDIDATE
+#if NIAN_MAC_PRODUCT
+            var identityVault = new Nian.Input.Security.MacKeychainIdentityVault();
+#elif DISPLAY_LINK_CANDIDATE
+            var identityVault = Nian.Input.Security.MacKeychainIdentityVault.CreateDisplayLinkCandidate();
+#elif FILELESS_PAIRING_CANDIDATE
             var identityVault = Nian.Input.Security.MacKeychainIdentityVault.CreateFilelessCandidate();
 #elif DISCOVERY_CANDIDATE
             var identityVault = Nian.Input.Security.MacKeychainIdentityVault.CreateDiscoveryCandidate();

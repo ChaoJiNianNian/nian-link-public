@@ -12,7 +12,7 @@ public sealed class PendingPeerInvitationStoreTests
 {
     private static MultiPeerInvitation Invitation(string host = "host") => new()
     {
-        Host = "192.168.84.2", Port = 24801, KeyboardPort = 24800, DataPort = 24802,
+        Host = "192.168.10.2", Port = 24801, KeyboardPort = 24800, DataPort = 24802,
         HostName = host, PeerName = "peer", CertificateSha256 = new string('A', 64),
         Token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
     };

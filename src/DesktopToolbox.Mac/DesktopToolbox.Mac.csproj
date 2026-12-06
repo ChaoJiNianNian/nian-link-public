@@ -27,6 +27,15 @@
   <PropertyGroup Condition="'$(MultiDeviceCandidate)'=='true'">
     <DefineConstants>$(DefineConstants);MULTI_DEVICE_CANDIDATE</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(MultiDeviceDisplayTest)'=='true'">
+    <DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MultiDeviceDisplayTest)'=='true'">
+    <AssemblyMetadata Include="NianDisplayLinkCandidate" Value="true" />
+  </ItemGroup>
+  <Target Name="RejectStandaloneDisplayLinkCandidate" BeforeTargets="PrepareForBuild" Condition="'$(MultiDeviceDisplayTest)'=='true' And '$(MultiDeviceCandidate)'!='true'">
+    <Error Text="MultiDeviceDisplayTest requires the isolated multi-device candidate."/>
+  </Target>
   <ItemGroup Condition="'$(MultiDeviceCandidate)'=='true'"><Compile Include="../NianLink.MultiDevice.Shared/PeerControlOwner.cs" Link="PeerControlOwner.cs" /></ItemGroup>
   <Target Name="RejectMixedMultiDeviceCandidate" BeforeTargets="PrepareForBuild" Condition="'$(MultiDeviceCandidate)'=='true' And ('$(PreviewControlEngine)'=='true' Or '$(NativeInputEngine)'=='true')">
     <Error Text="MultiDeviceCandidate is isolated from the existing input engines."/>

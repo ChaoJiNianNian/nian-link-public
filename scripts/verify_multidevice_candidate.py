@@ -33,8 +33,8 @@ ARCHIVE = 'NianLink-multidevice-windows-internal-test.zip'
 MAC_ARCHIVE = 'NianDeskLink-macOS-arm64.zip'
 PINS = {
     'scripts/WindowsTestKeyboardPayload.psm1': '21B604326FF07DF5CE6C7E951E0B30228E0AEAE41AFE683085405E384B21483E',
-    'scripts/verify-mac-export-test.py': '111E8DF8F308FA63BCCB4DD213F417884AA9C2547FC0C6216E93B49EEA466437',
-    'scripts/build-mac-export-test.py': '16504FFC19187CFB759C40968DE2884B79ABFD7FC702F0EDBF56B7751F3D1029',
+    'scripts/verify-mac-export-test.py': '1A8AF4ABE7AF3C383B4093B481A7054D6853782D686EBB32C9250336C1374C40',
+    'scripts/build-mac-export-test.py': '52B498D47CDA6CADF0461A566EDA94DDD0BFD8152D3A0D805B8F05B5304FCF66',
 }
 REQUIRED = {'App/NianLink.MultiDevice.exe', 'App/NianLink.MultiDevice.dll', 'App/NianLink.MultiDevice.deps.json',
             'App/NianLink.MultiDevice.runtimeconfig.json', 'App/DisplayBridge.exe', 'App/DisplayBridge.dll',

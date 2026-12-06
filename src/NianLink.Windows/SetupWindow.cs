@@ -57,6 +57,8 @@ internal sealed partial class SetupWindow : Window
         var selected = MonitorList.SelectedItem as MonitorOption;
         var useSaved = linkDisplay && allowSavedDisplayForStart &&
             DisplayInputSelection.CanUseSavedForStart(current, selected?.Monitor, detectedMonitors);
+        if (useSaved)
+            DisplayInputSelection.EnsureSavedChoicesUnchanged(current, WindowsInputChoice.SelectedValue as uint?, MacInputChoice.SelectedValue as uint?);
         if (linkDisplay && selected is null && !useSaved)
             throw new InvalidOperationException("请先检测并选择连接两台电脑的显示器。 ");
         var monitorId = linkDisplay && !useSaved ? selected!.Monitor.Id : current.MonitorId;
@@ -248,7 +250,7 @@ internal sealed partial class SetupWindow : Window
         var previousWindows = WindowsInputChoice.SelectedValue as uint?;
         var previousMac = MacInputChoice.SelectedValue as uint?;
         var sameMonitor = string.Equals(choiceMonitorId, monitor.Id, StringComparison.Ordinal);
-        var choices = DisplayInputSelection.Choices(monitor);
+        var choices = DisplayInputSelection.Choices(monitor, includeUnverified: true);
         choiceMonitorId = monitor.Id;
         WindowsInputChoice.ItemsSource = choices;
         MacInputChoice.ItemsSource = choices;
@@ -263,7 +265,9 @@ internal sealed partial class SetupWindow : Window
             MacInputChoice.SelectedValue = current.RemoteInput;
         }
         MonitorFeedback.Text = choices.Length > 0
-            ? "已检测到可用接口。请根据实际连接，分别选择 Windows 和 Mac 使用的接口。"
+            ? DisplayInputSelection.HasValidReportedInput(monitor)
+                ? "显示器报告了以下接口，名称仅供参考，请根据实际连接分别选择。"
+                : "显示器报告了以下接口，但未读到有效输入编号，暂不能保存自动联动。请检查连接后重新检测。"
             : DisplayInputSelection.CanUseSavedForStart(current, monitor, detectedMonitors)
                 ? "暂时无法识别接口，可继续使用上次保存的设置；如需更改，请检查连接后重新检测。"
                 : "无法识别可用的显示器接口。请检查显示器连接与 DDC/CI 设置后重新检测。";
@@ -272,8 +276,9 @@ internal sealed partial class SetupWindow : Window
     private void UpdateDisplayControls()
     {
         if (MonitorList is null || WindowsInputChoice is null || MacInputChoice is null || DisplayLink is null || SaveDisplayButton is null) return;
-        var choicesReady = MonitorList.SelectedItem is MonitorOption option && DisplayInputSelection.Choices(option.Monitor).Length >= 2;
-        WindowsInputChoice.IsEnabled = MacInputChoice.IsEnabled = DisplayLink.IsChecked == true && choicesReady;
+        var choicesAvailable = MonitorList.SelectedItem is MonitorOption option && DisplayInputSelection.Choices(option.Monitor, includeUnverified: true).Length >= 2;
+        var choicesReady = MonitorList.SelectedItem is MonitorOption selected && DisplayInputSelection.Choices(selected.Monitor).Length >= 2;
+        WindowsInputChoice.IsEnabled = MacInputChoice.IsEnabled = DisplayLink.IsChecked == true && choicesAvailable;
         var windows = WindowsInputChoice.SelectedValue as uint?;
         var mac = MacInputChoice.SelectedValue as uint?;
         SaveDisplayButton.IsEnabled = DisplayLink.IsChecked != true || (choicesReady && windows is not null && mac is not null && windows != mac);

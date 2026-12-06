@@ -9,10 +9,17 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <ApplicationIcon>../../assets/brand/NianLink.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);NIAN_MULTIDEVICE_UI</DefineConstants>
+    <DefineConstants Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants>
   </PropertyGroup>
   <Target Name="RejectFilelessIsolatedTestOnFormalBuild" BeforeTargets="PrepareForBuild" Condition="'$(NianFilelessPairingIsolatedTest)' == 'true'">
     <Error Text="The isolated fileless test gate cannot be enabled for the formal multi-device project." />
   </Target>
+  <PropertyGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'">
+    <AssemblyMetadata Include="NianDisplayLinkCandidate" Value="true" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../DesktopToolbox.DeskLink/DesktopToolbox.DeskLink.csproj" />
     <ProjectReference Include="../NianLink.CandidateDiscovery/NianLink.CandidateDiscovery.csproj" />
@@ -36,7 +43,8 @@
     <Content Include="../NianLink.MultiDevice/mini-windows.css" Link="CollaborationUi/mini-windows.css" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopyDisplayBridge" AfterTargets="Build">
-    <ItemGroup><DisplayBridgeFiles Include="../DesktopToolbox.DisplayBridge/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/DisplayBridge.exe;../DesktopToolbox.DisplayBridge/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/DisplayBridge.dll;../DesktopToolbox.DisplayBridge/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/DisplayBridge.deps.json;../DesktopToolbox.DisplayBridge/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/DisplayBridge.runtimeconfig.json" /></ItemGroup>
+    <PropertyGroup><NianDisplayBridgeOutputDirectory Condition="'$(NianDisplayBridgeOutputDirectory)' == ''">../DesktopToolbox.DisplayBridge/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)</NianDisplayBridgeOutputDirectory></PropertyGroup>
+    <ItemGroup><DisplayBridgeFiles Include="$(NianDisplayBridgeOutputDirectory)/DisplayBridge.exe;$(NianDisplayBridgeOutputDirectory)/DisplayBridge.dll;$(NianDisplayBridgeOutputDirectory)/DisplayBridge.deps.json;$(NianDisplayBridgeOutputDirectory)/DisplayBridge.runtimeconfig.json" /></ItemGroup>
     <Copy SourceFiles="@(DisplayBridgeFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

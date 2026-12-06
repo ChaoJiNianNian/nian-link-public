@@ -37,6 +37,13 @@ class MacFilelessManagedRetentionTests(unittest.TestCase):
     def start(self, run_id):
         return self.call(f"Start-NianManagedMacFileless -ProjectRoot $env:TEST_ROOT -RunId '{run_id}' -Lock $lock")
 
+    def test_reviewed_verifier_pins_match_current_sources(self):
+        result = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command',
+            "$ErrorActionPreference='Stop'; Import-Module $env:TEST_MODULE -Force; "
+            "& (Get-Module MacFilelessManagedRetention) { Assert-NianManagedMacVerifierInputs -ProjectRoot $env:TEST_PROJECT }"],
+            env=os.environ | {'TEST_MODULE': str(MODULE), 'TEST_PROJECT': str(ROOT)}, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_reservation_is_persisted_before_candidate_and_pending_blocks_retry(self):
         run_id = 'a' * 32
         first = self.start(run_id)

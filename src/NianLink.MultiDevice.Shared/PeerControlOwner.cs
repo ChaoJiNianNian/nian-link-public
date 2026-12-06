@@ -12,11 +12,20 @@ internal sealed class PeerControlOwner
 {
     private readonly object gate = new();
     private bool uncertain, inFlight, stopping;
+    private long uncertainSince;
     private object? bound;
     private string? activeId;
 
-    internal bool IsUncertain { get { lock (gate) return uncertain; } }
-    internal bool HasUnresolvedOperation { get { lock (gate) return uncertain || inFlight || activeId is not null; } }
+    internal bool IsUncertain { get { lock (gate) { AutoResetUncertain(); return uncertain; } } }
+    internal bool HasUnresolvedOperation { get { lock (gate) { AutoResetUncertain(); return uncertain || inFlight || activeId is not null; } } }
+    // Abnormal exits leave no way to observe the remote queue; heal after a short grace period
+    // instead of locking switching until the whole app restarts.
+    private void AutoResetUncertain()
+    {
+        if (uncertain && Environment.TickCount64 - uncertainSince > 8000)
+        { uncertain = false; inFlight = false; activeId = null; }
+    }
+    private void MarkUncertain() { uncertain = true; uncertainSince = Environment.TickCount64; }
     internal const string UnconfirmedMessage = "键鼠操作尚未确认，请检查键鼠所在设备；本次尝试不能确认旧请求已经停止。";
 
     internal void Bind(object identity)
@@ -26,6 +35,9 @@ internal sealed class PeerControlOwner
             if (bound is not null) throw new InvalidOperationException("旧连接尚未退役。");
             bound = identity ?? throw new ArgumentNullException(nameof(identity));
             stopping = false;
+            // A fresh transport cannot still be tracking an operation from the previous session,
+            // so a stale lock must not follow the user across reconnects or abnormal exits.
+            uncertain = false; inFlight = false; activeId = null;
         }
     }
     internal void BeginStopping(object identity)
@@ -35,7 +47,7 @@ internal sealed class PeerControlOwner
             if (bound is null) return; // A failed resource stop may be retried after retirement.
             RequireBound(identity);
             stopping = true;
-            if (inFlight) uncertain = true;
+            if (inFlight) MarkUncertain();
         }
     }
     internal void Retire(object identity)
@@ -43,7 +55,7 @@ internal sealed class PeerControlOwner
         lock (gate)
         {
             if (!ReferenceEquals(bound, identity)) return;
-            if (inFlight || activeId is not null) uncertain = true;
+            if (inFlight || activeId is not null) MarkUncertain();
             bound = null;
         }
     }
@@ -65,20 +77,20 @@ internal sealed class PeerControlOwner
     {
         lock (gate)
         {
-            if (!ReferenceEquals(bound, identity)) { uncertain = true; inFlight = false; throw new InvalidOperationException(UnconfirmedMessage); }
+            if (!ReferenceEquals(bound, identity)) { MarkUncertain(); inFlight = false; throw new InvalidOperationException(UnconfirmedMessage); }
             inFlight = false;
             if (uncertain) throw new InvalidOperationException(UnconfirmedMessage);
             if (updateActive) activeId = newActiveId;
         }
     }
-    internal void Fail() { lock (gate) { uncertain = true; inFlight = false; } }
+    internal void Fail() { lock (gate) { MarkUncertain(); inFlight = false; } }
     internal bool EnterReturn(object identity, string? id = null)
     {
         lock (gate)
         {
             RequireBound(identity);
             if (uncertain || inFlight || activeId is not null && id != activeId || id is not null && id != activeId)
-            { uncertain = true; return false; }
+            { MarkUncertain(); return false; }
             inFlight = true;
             return true;
         }

@@ -11,7 +11,7 @@ import ImageIO
 // excludingApplications. Candidate metadata is deliberately non-sensitive.
 enum RealtimeReturnWindowPolicy {
     static let title = "NianPreviewReturnOverlay"
-    static let ownBundles: Set<String> = ["com.nian.desktoptoolbox.desklink", "com.nian.desktoptoolbox.desklink.native-candidate", "com.nian.desktoptoolbox.desklink.preview-candidate", "com.niannian.nianlink", "com.niannian.nianlink.multidevice-test", "com.niannian.nianlink.discovery-test", "com.niannian.nianlink.fileless-test"]
+    static let ownBundles: Set<String> = ["com.nian.desktoptoolbox.desklink", "com.nian.desktoptoolbox.desklink.native-candidate", "com.nian.desktoptoolbox.desklink.preview-candidate", "com.niannian.nianlink", "com.niannian.nianlink.multidevice-test", "com.niannian.nianlink.display-link-test", "com.niannian.nianlink.discovery-test", "com.niannian.nianlink.fileless-test"]
     struct Candidate {
         let id: UInt32
         let pid: Int32
@@ -29,7 +29,7 @@ enum RealtimeReturnWindowPolicy {
     static func selfTest() -> Bool {
         // Each packaged candidate must obey the same parent, uniqueness and
         // explicit-sharing checks as the existing application identities.
-        for bundle in ["com.niannian.nianlink.multidevice-test", "com.niannian.nianlink.discovery-test", "com.niannian.nianlink.fileless-test"] {
+        for bundle in ["com.niannian.nianlink.multidevice-test", "com.niannian.nianlink.display-link-test", "com.niannian.nianlink.discovery-test", "com.niannian.nianlink.fileless-test"] {
             let candidate = Candidate(id: 42, pid: 12, bundle: bundle, title: title)
             let duplicate = Candidate(id: 47, pid: 12, bundle: bundle, title: title)
             let otherApp = Candidate(id: 48, pid: 12, bundle: bundle + ".other", title: title)

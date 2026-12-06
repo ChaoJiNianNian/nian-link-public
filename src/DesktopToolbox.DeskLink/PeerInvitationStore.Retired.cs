@@ -20,10 +20,20 @@ public sealed partial class PeerInvitationStore
 
     private async Task<List<RetiredIdentity>> ReadRetiredAsync(CancellationToken ct)
     {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        RejectLocalRevocationMarker();
+#endif
         RejectLinks(RetiredPath);
         if (Directory.Exists(RetiredPath)) throw new InvalidDataException("Retired pairing index path is invalid.");
         if (!File.Exists(RetiredPath)) return [];
         var protectedBytes = await ReadRetiredFileAsync(ct).ConfigureAwait(false);
+        return ParseRetired(protectedBytes);
+    }
+
+    // Callers that bind a review to a file hash must parse these exact bytes,
+    // rather than independently reading a potentially replaced index.
+    private List<RetiredIdentity> ParseRetired(byte[] protectedBytes)
+    {
         var plain = protector.Unprotect(protectedBytes);
         try
         {

@@ -29,18 +29,24 @@ public sealed class MacNativeDisplayControl : IMacDisplayControl
         token.ThrowIfCancellationRequested();
         using var channel = api.Open(target);
         int lastError=0;
+        bool receivedReply=false;
         var attempts=new List<MacDisplayReadAttempt>();
+        // Some Apple Silicon display adapters require the 12-byte read used by
+        // m1ddc. Try the existing 11-byte protocol first to retain compatibility;
+        // for a 12-byte transport buffer, validate the complete 11-byte DDC frame.
+        foreach(var length in new[]{11,12})
         foreach(var variant in new[]{(Offset:0u,Standard:true),(Offset:0u,Standard:false),(Offset:0x51u,Standard:true),(Offset:0x51u,Standard:false)})
         {
             for(int cycle=0;cycle<2;cycle++) { Pause(10,token);lastError=channel.Write(MacDdcProtocol.CreateReadInput(variant.Standard));if(lastError!=0)break; }
-            if(lastError!=0){attempts.Add(new(variant.Offset,variant.Standard,lastError,null,null));continue;}
+            if(lastError!=0){attempts.Add(new(variant.Offset,variant.Standard,lastError,null,null) { ReadLength=length });continue;}
             Pause(50,token);
-            var reply=channel.Read(variant.Offset,11);lastError=reply.Error;
-            attempts.Add(new(variant.Offset,variant.Standard,0,reply.Error,Convert.ToHexString(reply.Bytes.AsSpan(0,Math.Min(reply.Bytes.Length,11)))));
+            var reply=channel.Read(variant.Offset,length);lastError=reply.Error;
+            if(lastError==0) receivedReply=true;
+            attempts.Add(new(variant.Offset,variant.Standard,0,reply.Error,Convert.ToHexString(reply.Bytes.AsSpan(0,Math.Min(reply.Bytes.Length,length)))) { ReadLength=length });
             token.ThrowIfCancellationRequested();
-            if(lastError==0 && MacDdcProtocol.TryParseInput(reply.Bytes,out var current,out var maximum)) return new(true,current,maximum,0,null) { ReadVariant=$"{(variant.Standard?"standard":"m1ddc")}-offset-{variant.Offset:X2}", Attempts=attempts };
+            if(lastError==0 && reply.Bytes.Length==length && MacDdcProtocol.TryParseInput(reply.Bytes.AsSpan(0,11),out var current,out var maximum)) return new(true,current,maximum,0,null) { ReadVariant=$"{(variant.Standard?"standard":"m1ddc")}-offset-{variant.Offset:X2}"+(length==12?"-length-12":""), Attempts=attempts };
         }
-        return new(false,null,null,lastError,lastError==0?"invalid_vcp_reply":"native_read_failed") { Attempts=attempts };
+        return new(false,null,null,receivedReply?0:lastError,receivedReply?"invalid_vcp_reply":"native_read_failed") { Attempts=attempts };
     }
     private MacDisplaySetResult Set(MacDisplayIdentity identity, ushort input, CancellationToken token)
     {

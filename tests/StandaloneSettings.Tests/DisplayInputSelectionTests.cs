@@ -31,6 +31,34 @@ public class DisplayInputSelectionTests
         Assert.Equal((15u, 16u), selected);
     }
 
+    [Fact] public void ShowsReportedSuggestionsWithoutTreatingUnknownCurrentInputAsConfirmed()
+    {
+        var monitor = Monitor([new(15, "DP1"), new(16, "DP2")], readable: false);
+        var suggestions = DisplayInputSelection.Choices(monitor, includeUnverified: true);
+        Assert.Equal(new uint[] { 15, 16 }, suggestions.Select(x => x.Code));
+        Assert.All(suggestions, choice => Assert.Contains("未确认", choice.Label));
+        Assert.Empty(DisplayInputSelection.Choices(monitor));
+        Assert.Throws<InvalidOperationException>(() => DisplayInputSelection.Validate(monitor, 15, 16));
+    }
+
+    [Theory] [InlineData(null)] [InlineData(0u)] [InlineData(256u)]
+    public void InvalidCurrentValueCannotAuthorizeNewMapping(uint? current)
+    {
+        var monitor = Monitor([new(15, "DP1"), new(16, "DP2")]) with { CurrentInput = current };
+        Assert.Equal(2, DisplayInputSelection.Choices(monitor, includeUnverified: true).Length);
+        Assert.Throws<InvalidOperationException>(() => DisplayInputSelection.Validate(monitor, 15, 16));
+    }
+
+    [Fact] public void UnverifiedChangesCannotBeSilentlyDiscardedWhenStartingWithSavedMapping()
+    {
+        var saved = new DeskSwitchSettings { LinkDisplay = true, MonitorId = "monitor", LocalInput = 15, RemoteInput = 16 };
+        var monitor = Monitor([new(15, "DP1"), new(16, "DP2")], readable: false);
+        Assert.True(DisplayInputSelection.CanUseSavedForStart(saved, monitor, [monitor]));
+        DisplayInputSelection.EnsureSavedChoicesUnchanged(saved, 15, 16);
+        DisplayInputSelection.EnsureSavedChoicesUnchanged(saved, null, null);
+        Assert.Throws<InvalidOperationException>(() => DisplayInputSelection.EnsureSavedChoicesUnchanged(saved, 16, 15));
+    }
+
     [Fact] public void AllowsPreviouslySavedSettingsAtStartupWhenDisplayIsTemporarilyUnavailable()
     {
         var saved = new DeskSwitchSettings { LinkDisplay = true, MonitorId = "monitor", LocalInput = 15, RemoteInput = 16 };

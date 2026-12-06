@@ -16,7 +16,8 @@ internal sealed class MacMultiMiniWindow : Window
     public MacMultiMiniWindow(MacCollaborationService collaboration, MacMultiMiniLink link, Action showSettings, Action<bool, bool> reportViewerVisibility)
     {
         this.showSettings = showSettings;
-        wireless = new MacWirelessViewModel(new StandaloneWirelessUnavailable());
+        // 真实无线顺畅模式服务（读取/切换 awdl0 守护任务）；切换时系统会弹管理员授权。
+        wireless = new MacWirelessViewModel(new MacWirelessModeService());
         Title = "年年互联·多设备测试";
         WindowDecorations = WindowDecorations.None;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
@@ -33,6 +34,8 @@ internal sealed class MacMultiMiniWindow : Window
     }
 
     private void OpenSettings() => showSettings();
+    /// <summary>Called by the main window's "打开互联小窗" action; a no-op when already expanded.</summary>
+    internal void ExpandIfCollapsed() => mini.ExpandFromCollapsed();
     private void UpdateSize()
     {
         var size = mini.RequestedSize;

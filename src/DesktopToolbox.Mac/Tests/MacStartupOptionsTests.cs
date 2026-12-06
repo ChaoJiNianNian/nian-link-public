@@ -82,4 +82,25 @@ public sealed class MacStartupOptionsTests
         Assert.Throws<ArgumentException>(() => new MacStartupOptions(null, true).ResolveMultiDeviceCandidateProfile(root));
         Assert.False(Directory.Exists(root));
     }
+
+    [Fact]
+    public void DisplayLinkCandidateUsesItsOwnFixedProfileAndRejectsExistingProfiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nian-display-boundary-" + Guid.NewGuid().ToString("N"));
+        var own = Path.Combine(root, "NianLink", "DisplayLinkCandidate");
+        Assert.Equal(own, new MacStartupOptions(null, false).ResolveDisplayLinkCandidateProfile(root).DataDirectory);
+        Assert.Equal(own, new MacStartupOptions(own, false).ResolveDisplayLinkCandidateProfile(root).DataDirectory);
+        foreach (var other in new[] { Path.Combine(root, "NianLink", "DeskLink"), Path.Combine(root, "NianLink", "MultiDeviceCandidate"),
+                     Path.Combine(root, "NianLink", "DiscoveryCandidate"), Path.Combine(root, "NianLink", "PreviewControlCandidate"),
+                     Path.Combine(root, "NianLink", "NativeInputCandidate"), Path.Combine(root, "NianDesktopToolbox", "DeskLink") })
+        {
+            Assert.Throws<ArgumentException>(() => new MacStartupOptions(other, false).ResolveDisplayLinkCandidateProfile(root));
+            Assert.Throws<ArgumentException>(() => new MacStartupOptions(Path.Combine(other, "child"), false).ResolveDisplayLinkCandidateProfile(root));
+        }
+        Assert.Throws<ArgumentException>(() => new MacStartupOptions(null, true).ResolveDisplayLinkCandidateProfile(root));
+        Assert.Throws<ArgumentException>(() => new MacStartupOptions(own, true).ResolveDisplayLinkCandidateProfile(root));
+        var check = Path.Combine(root, "check");
+        Assert.Equal(check, new MacStartupOptions(check, true).ResolveDisplayLinkCandidateProfile(root).DataDirectory);
+        Assert.False(Directory.Exists(root));
+    }
 }

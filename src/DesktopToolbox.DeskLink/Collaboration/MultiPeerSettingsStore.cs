@@ -8,7 +8,8 @@ public sealed record MultiPeerMonitorSettings(string MonitorId, uint HostInput, 
 
 public sealed record MultiPeerFileSettings(string? ReceiveDirectory = null,
     IReadOnlyList<SharedDirectory>? Shares = null, bool ClipboardEnabled = false,
-    int PreviewRefreshSeconds = PreviewCaptureCadence.DefaultRefreshSeconds, MultiPeerMonitorSettings? Monitor = null);
+    int PreviewRefreshSeconds = PreviewCaptureCadence.DefaultRefreshSeconds, MultiPeerMonitorSettings? Monitor = null,
+    bool ViewPreviewEnabled = false, bool SharePreviewEnabled = false);
 
 /// <summary>Protected per-grant settings; corrupted data is retained and never silently reset.</summary>
 public sealed class MultiPeerSettingsStore : IAsyncDisposable
@@ -21,6 +22,7 @@ public sealed class MultiPeerSettingsStore : IAsyncDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
     private Dictionary<string, MultiPeerFileSettings> entries = new(StringComparer.Ordinal);
     private MultiScreenConfiguration? screens;
+    private bool retainCandidateScreenConfiguration;
     private bool disposed;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 12 };
 
@@ -59,6 +61,14 @@ public sealed class MultiPeerSettingsStore : IAsyncDisposable
         catch { await lease.DisposeAsync(); throw; }
     }
 
+    /// <summary>For the isolated display-link candidate, keep stale screen mappings hidden for explicit review instead of discarding them on startup.</summary>
+    public static async Task<MultiPeerSettingsStore> OpenDisplayCandidateAsync(string directory, IMultiDeviceSecretProtector protector, CancellationToken ct = default)
+    {
+        var store = await OpenAsync(directory, protector, ct);
+        store.retainCandidateScreenConfiguration = true;
+        return store;
+    }
+
     public MultiPeerFileSettings Get(string key)
     {
         ObjectDisposedException.ThrowIf(disposed, this); ValidateKey(key);
@@ -72,6 +82,22 @@ public sealed class MultiPeerSettingsStore : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            var next = new Dictionary<string, MultiPeerFileSettings>(entries, StringComparer.Ordinal) { [key] = Copy(value) };
+            if (next.Count > 128) throw new InvalidOperationException("Too many saved device settings.");
+            await CommitAsync(next, ct);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task UpdateAsync(string key, Func<MultiPeerFileSettings, MultiPeerFileSettings> update, CancellationToken ct = default)
+    {
+        ValidateKey(key); ArgumentNullException.ThrowIfNull(update);
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var current = entries.TryGetValue(key, out var saved) ? Copy(saved) : new MultiPeerFileSettings();
+            var value = update(current); Validate(value);
             var next = new Dictionary<string, MultiPeerFileSettings>(entries, StringComparer.Ordinal) { [key] = Copy(value) };
             if (next.Count > 128) throw new InvalidOperationException("Too many saved device settings.");
             await CommitAsync(next, ct);
@@ -119,6 +145,41 @@ public sealed class MultiPeerSettingsStore : IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    internal async Task CreateScreenConfigurationIfAbsentAsync(MultiScreenConfiguration value, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var requested = value.ValidateAndCopy();
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (screens is not null) throw new InvalidOperationException("已存在屏幕配置，未覆盖原设置。");
+            await CommitAsync(new Dictionary<string, MultiPeerFileSettings>(entries, StringComparer.Ordinal), ct, requested, replaceScreens: true);
+        }
+        finally { gate.Release(); }
+    }
+
+#if DISPLAY_LINK_CANDIDATE
+    internal async Task ReplaceScreenConfigurationIfUnchangedAsync(MultiScreenConfiguration expected, MultiScreenConfiguration? replacement, CancellationToken ct)
+    {
+        var requested = replacement?.ValidateAndCopy();
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (screens is null || screens.HostName != expected.HostName || !screens.Peers.SequenceEqual(expected.Peers) ||
+                screens.Screens.Count != expected.Screens.Count || !screens.Screens.Zip(expected.Screens).All(pair => SameScreen(pair.First, pair.Second)))
+                throw new InvalidOperationException("屏幕配置已变化，请重新读取后再修改。");
+            await CommitAsync(new Dictionary<string, MultiPeerFileSettings>(entries, StringComparer.Ordinal), ct, requested, replaceScreens: true);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal static bool SameScreen(MultiScreenDefinition left, MultiScreenDefinition right) =>
+        left.ScreenId == right.ScreenId && left.IsBuiltIn == right.IsBuiltIn && left.ManualSwitchOnly == right.ManualSwitchOnly &&
+        left.AutoSwitchEnabled == right.AutoSwitchEnabled && left.Attachments.SequenceEqual(right.Attachments);
+#endif
+
     public async Task RetainAsync(IReadOnlySet<string> activeKeys, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(activeKeys);
@@ -128,7 +189,7 @@ public sealed class MultiPeerSettingsStore : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var next = entries.Where(item => activeKeys.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-            var removeScreens = screens is not null && screens.Peers.Any(peer => !activeKeys.Contains(peer.GrantKey));
+            var removeScreens = !retainCandidateScreenConfiguration && screens is not null && screens.Peers.Any(peer => !activeKeys.Contains(peer.GrantKey));
             if (next.Count != entries.Count || removeScreens) await CommitAsync(next, ct, null, replaceScreens: removeScreens);
         }
         finally { gate.Release(); }

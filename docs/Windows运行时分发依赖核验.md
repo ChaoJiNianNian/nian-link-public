@@ -1,5 +1,11 @@
 # Windows 运行时分发依赖核验
 
+## 安装器引导增量（2026-11-18）
+
+新增 `installer/NianLinkRuntimeRequirements.iss`：针对 WebView2 的 `pv` 注册值验证四段十进制版本且不为零；缺 WebView2 或 VC++ x64 时由用户选择是否打开微软官方页面，静默安装时只记日志、不打开浏览器，也不安装或卸载系统组件。`tests/test_consumer_runtime_requirements.py` 在隔离目录编译并静默执行真实 Inno 探针，检查有效/无效 WebView2 版本、缺失判断和官方链接；不读取或修改实际注册表，不访问网络。WebView2 注册位置参照 [Microsoft 官方分发文档](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。
+
+VC++ 部分仍仅检查 x64 `Installed=1`；当前核心载荷的最低运行库版本尚无足够证据，不能把该结果等同于版本兼容。安装器模块的主模板接入、实际机器依赖缺失时的界面及干净系统验证另行检查，本增量并不构成正式发布批准。
+
 本记录依据 2026-11-15 查阅的微软官方文档和本项目现有材料，梳理后续选择发行方案时需要判断的 Visual C++ 与 WebView2 依赖。**尚未确定最终发行载荷、未下载或安装运行库，也未完成再分发授权或干净设备验收。** 本记录不是发行许可结论。
 
 ## 已知项目材料

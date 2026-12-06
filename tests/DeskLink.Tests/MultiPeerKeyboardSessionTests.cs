@@ -8,7 +8,25 @@ namespace DeskLink.Tests;
 public sealed class MultiPeerKeyboardSessionTests
 {
     [Fact]
-    public async Task VerifiedEngineUsesOnlyConfirmedIdentitiesAndPrivateBindingFile()
+    public void LegacyConstructorAndLanFactorySignaturesRemainAvailable()
+    {
+        var type = typeof(MultiPeerKeyboardSession);
+        var constructor = type.GetConstructor([typeof(string), typeof(string), typeof(string), typeof(string),
+            typeof(IReadOnlyCollection<TrustedDeviceIdentity>), typeof(DeskflowSessionDependencies)]);
+        var factory = type.GetMethod(nameof(MultiPeerKeyboardSession.CreateForLan),
+            [typeof(string), typeof(string), typeof(string), typeof(string),
+             typeof(IReadOnlyCollection<TrustedDeviceIdentity>), typeof(VerifiedLanBinding), typeof(DeskflowSessionDependencies)]);
+        Assert.NotNull(constructor);
+        Assert.NotNull(factory);
+        Assert.True(constructor.GetParameters()[^1].IsOptional);
+        Assert.True(factory.GetParameters()[^1].IsOptional);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VerifiedEngineUsesOnlyConfirmedIdentitiesAndPrivateBindingFile(bool? enableEdgeSwitching)
     {
         using var folder = new TestFolder();
         var engine = Path.Combine(folder.Path, "synthetic-engine.exe");
@@ -30,8 +48,11 @@ public sealed class MultiPeerKeyboardSessionTests
             ConnectCoreIpcAsync = (_, _) => Task.FromResult(ipcClient),
             ConnectNativeAsync = (_, _) => Task.FromResult(new NativeControlClient(nativeClient))
         };
-        await using var host = new MultiPeerKeyboardSession(engine, engineHash, profile, "Win-PC",
-            [new("Win-Two", new string('1', 64)), new("Mac-Two", new string('2', 64))], dependencies);
+        TrustedDeviceIdentity[] peers = [new("Win-Two", new string('1', 64)), new("Mac-Two", new string('2', 64))];
+        await using var host = enableEdgeSwitching is null
+            ? new MultiPeerKeyboardSession(engine, engineHash, profile, "Win-PC", peers, dependencies)
+            : new MultiPeerKeyboardSession(engine, engineHash, profile, "Win-PC", peers, dependencies,
+                enableEdgeSwitching: enableEdgeSwitching.Value);
         await host.StartAsync();
         Assert.Equal(Path.Combine(profile, "peer-bindings.json"), bindingPath);
         var bindings = await File.ReadAllTextAsync(bindingPath!);
@@ -45,9 +66,43 @@ public sealed class MultiPeerKeyboardSessionTests
         Assert.Contains("[computer_Win-Two]", settings);
         Assert.Contains("[computer_Mac-Two]", settings);
         Assert.Contains("interface=127.0.0.1", settings);
+        var serverConfig = await File.ReadAllTextAsync(Path.Combine(profile, "server.conf"));
+        if (enableEdgeSwitching == true)
+        {
+            Assert.Contains("section: links", serverConfig);
+            Assert.Contains("Win-PC:\n        right = Win-Two\n        left = Mac-Two", serverConfig);
+            Assert.Contains("Win-Two:\n        left = Win-PC", serverConfig);
+            Assert.Contains("Mac-Two:\n        right = Win-PC", serverConfig);
+        }
+        else Assert.DoesNotContain("section: links", serverConfig);
+        Assert.Contains("keystroke(control+alt+F11) = switchToScreen(Win-PC)", serverConfig);
         process.Exit();
         await ipcServer.DisposeAsync();
         await nativeServer.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LanFactoryAlsoRequiresExplicitEdgeSwitching(bool? enabled)
+    {
+        using var folder = new TestFolder();
+        var address = IPAddress.Parse("172.30.222.254");
+        var snapshot = new LanInterfaceSnapshot("test", "ethernet", NetworkInterfaceType.Ethernet, OperationalStatus.Up, [address]);
+        var binding = VerifiedLanBinding.FromSnapshots(address, true, [snapshot]);
+        var profile = Path.Combine(folder.Path, "profile");
+        TrustedDeviceIdentity[] peers = [new("Mac-Two", new string('2', 64))];
+        await using var host = enabled is null
+            ? MultiPeerKeyboardSession.CreateForLan(Path.Combine(folder.Path, "synthetic.exe"), MultiPeerKeyboardSession.ExperimentalEngineSha256,
+                profile, "Win-PC", peers, binding)
+            : MultiPeerKeyboardSession.CreateForLan(Path.Combine(folder.Path, "synthetic.exe"), MultiPeerKeyboardSession.ExperimentalEngineSha256,
+                profile, "Win-PC", peers, binding, dependencies: null, enableEdgeSwitching: enabled.Value);
+        // Prepare the profile without launching a real core or contacting a network.
+        var session = (DeskflowSession)typeof(MultiPeerKeyboardSession).GetField("session", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(host)!;
+        await session.PrepareAsync();
+        var config = await File.ReadAllTextAsync(Path.Combine(profile, "server.conf"));
+        Assert.Equal(enabled == true, config.Contains("section: links", StringComparison.Ordinal));
     }
 
     [Fact]

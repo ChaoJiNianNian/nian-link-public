@@ -5,6 +5,7 @@ namespace DesktopToolbox.DeskLink.Collaboration.LivePreview;
 public sealed class LivePreviewServer
 {
     private readonly CollaborationServer owner;
+    private readonly Func<CancellationToken, Task<bool>>? closeDisplaySession;
     private readonly object gate = new();
     private readonly SemaphoreSlim authenticationGate = new(1, 1);
     private ILivePreviewCaptureProvider? provider;
@@ -14,7 +15,8 @@ public sealed class LivePreviewServer
     private CancellationTokenSource? upload;
     private byte[]? authenticatedToken;
     private long authenticationGeneration;
-    internal LivePreviewServer(CollaborationServer owner) => this.owner = owner;
+    internal LivePreviewServer(CollaborationServer owner, Func<CancellationToken, Task<bool>>? closeDisplaySession = null)
+    { this.owner = owner; this.closeDisplaySession = closeDisplaySession; }
     public bool RemotePeerSupportsLivePreview { get { lock (gate) return peerAdvertisedAt is { } at && owner.LiveNow - at < TimeSpan.FromSeconds(4); } }
     public bool IsLocalCaptureActive { get { lock (gate) return subscription is not null; } }
     internal LivePreviewDemand? Demand { get { lock (gate) return demand; } }
@@ -33,6 +35,9 @@ public sealed class LivePreviewServer
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
             { throw new UnauthorizedAccessException("Pairing is no longer available.", error); }
             if (!CryptographicOperations.FixedTimeEquals(current, token)) throw new UnauthorizedAccessException("Pairing was revoked.");
+            bool rotatesSession;
+            lock (gate) rotatesSession = authenticatedToken is not null && !CryptographicOperations.FixedTimeEquals(authenticatedToken, token);
+            if (rotatesSession && closeDisplaySession is not null) await closeDisplaySession(ct).ConfigureAwait(false);
             CancellationTokenSource? local = null, remote = null;
             long generation;
             lock (gate)
@@ -83,6 +88,17 @@ public sealed class LivePreviewServer
     }
     internal void Reset()
     {
+        if (closeDisplaySession is not null) throw new InvalidOperationException("The candidate session requires asynchronous retirement.");
+        ResetState();
+    }
+    internal async Task<bool> ResetAsync(CancellationToken ct = default)
+    {
+        var settled = closeDisplaySession is null || await closeDisplaySession(ct).ConfigureAwait(false);
+        ResetState();
+        return settled;
+    }
+    private void ResetState()
+    {
         CancellationTokenSource? local, remote;
         lock (gate) { demand = null; peerAdvertisedAt = null; authenticatedToken = null; authenticationGeneration++; local = subscription; remote = upload; }
         Cancel(local); Cancel(remote);
@@ -90,6 +106,21 @@ public sealed class LivePreviewServer
     // A late watcher must not revoke a new pairing or another run of the same
     // pairing after this watcher's stream has already been stopped.
     internal void RevokeForToken(byte[] token, CancellationTokenSource? watcher = null)
+    {
+        if (closeDisplaySession is not null) throw new InvalidOperationException("The candidate session requires asynchronous retirement.");
+        RevokeForTokenState(token, watcher);
+    }
+    private async Task RevokeForTokenAsync(byte[] token, CancellationTokenSource? watcher = null)
+    {
+        bool matches;
+        lock (gate)
+            matches = authenticatedToken is not null && CryptographicOperations.FixedTimeEquals(authenticatedToken, token) &&
+                (watcher is null || !watcher.IsCancellationRequested && (ReferenceEquals(watcher, subscription) || ReferenceEquals(watcher, upload)));
+        if (!matches) return;
+        if (closeDisplaySession is not null) await closeDisplaySession(CancellationToken.None).ConfigureAwait(false);
+        RevokeForTokenState(token, watcher);
+    }
+    private void RevokeForTokenState(byte[] token, CancellationTokenSource? watcher)
     {
         CancellationTokenSource? local, remote;
         lock (gate)
@@ -156,10 +187,10 @@ public sealed class LivePreviewServer
                     try { current = await owner.ReadLiveTokenAsync(slot.Token); }
                     catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
                     {
-                        RevokeForToken(token, slot);
+                        await RevokeForTokenAsync(token, slot);
                         throw new UnauthorizedAccessException("Pairing is no longer available.", error);
                     }
-                    if (!CryptographicOperations.FixedTimeEquals(token, current)) { RevokeForToken(token, slot); throw new UnauthorizedAccessException("Pairing was revoked."); }
+                    if (!CryptographicOperations.FixedTimeEquals(token, current)) { await RevokeForTokenAsync(token, slot); throw new UnauthorizedAccessException("Pairing was revoked."); }
                 }
             }
             var watch = WatchToken();

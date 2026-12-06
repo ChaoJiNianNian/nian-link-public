@@ -27,6 +27,7 @@ public partial class MainWindow
         await RefreshHostClipboardToggleAsync();
         RefreshHostPreviewToggle();
         await RefreshHostRefreshChoiceAsync();
+        await RestoreHostViewPreferenceAsync();
     }
 
     private async Task RefreshHostClipboardToggleAsync()
@@ -71,26 +72,14 @@ public partial class MainWindow
             var invitation = peerStore?.Get() ?? throw new InvalidOperationException("请先确认配对。");
             var settings = peerSettings ?? throw new InvalidOperationException("本机设置尚未打开。");
             var key = InvitationKey(invitation);
-            var old = settings.Get(key);
             // Turning off takes effect locally before any network operation.
             if (!wanted) { peerClipboardEnabled = false; peerClipboardCursor = null; }
-            await settings.SetAsync(key, old with { ClipboardEnabled = wanted });
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                await data.SetClipboardEnabledAsync(wanted, timeout.Token);
-                peerClipboardEnabled = wanted; peerClipboardCursor = null;
-            }
-            catch
-            {
-                if (wanted)
-                {
-                    await settings.SetAsync(key, old with { ClipboardEnabled = false }, CancellationToken.None);
-                    peerClipboardEnabled = false;
-                    try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await data.SetClipboardEnabledAsync(false, timeout.Token); } catch { }
-                }
-                throw;
-            }
+            await settings.UpdateAsync(key, old => old with { ClipboardEnabled = wanted });
+            peerClipboardEnabled = wanted; peerClipboardCursor = null;
+            // A temporary network failure does not erase the saved choice;
+            // the regular connection poll reapplies it after reconnecting.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await data.SetClipboardEnabledAsync(wanted, timeout.Token);
             Feedback.Text = wanted ? "文字剪贴板已开启，主控也需要开启。" : "文字剪贴板已暂停。";
         PeerClipboard.IsChecked = peerClipboardEnabled;
     }
@@ -147,6 +136,12 @@ public partial class MainWindow
     private string? SelectedHostClipboardPeer()
     {
         var selected = (HostDevices.SelectedItem as TrustedDeviceIdentity)?.Name;
+        // Fall back to a connected device so the clipboard target never depends on a manual click.
+        if (string.IsNullOrEmpty(selected))
+        {
+            var connected = HostKeyboardSnapshot?.ConnectedComputers;
+            selected = connected is { Count: > 0 } ? connected[0] : null;
+        }
         return MultiPeerClipboardTarget.ReconcileSelection(selected, hostMiniService is not null, hostMiniService?.Snapshot.SelectedDevice);
     }
 
@@ -187,15 +182,25 @@ public partial class MainWindow
 
     private async Task ClosePeerDataAsync()
     {
-        var data = peerData;
-        peerData = null; peerClipboardCursor = null;
-        if (data is null) return;
-        try
+#if DISPLAY_LINK_CANDIDATE
+        InvalidatePeerDisplayDetection();
+        if (!await peerDisplaySetupRetirement.RetryStopAsync())
+            throw new InvalidOperationException("显示器核对尚未确认停止，请重试停止连接。");
+#endif
+        await peerDataRetirement.RetireAsync(() =>
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-            await data.SetClipboardEnabledAsync(false, timeout.Token);
-        }
-        catch (Exception error) when (error is IOException or System.Net.Sockets.SocketException or OperationCanceledException or UnauthorizedAccessException or System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
-        finally { await data.DisposeAsync(); }
+            var data = peerData;
+            peerData = null; peerClipboardCursor = null;
+            return data;
+        }, async data =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await data.SetClipboardEnabledAsync(false, timeout.Token);
+            }
+            catch (Exception error) when (error is IOException or System.Net.Sockets.SocketException or OperationCanceledException or UnauthorizedAccessException or System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
+            finally { await data.DisposeAsync(); }
+        });
     }
 }

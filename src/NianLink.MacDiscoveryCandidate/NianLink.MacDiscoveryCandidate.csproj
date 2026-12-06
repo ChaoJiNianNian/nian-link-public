@@ -7,7 +7,12 @@
     <ApplicationManifest>../DesktopToolbox.Mac/app.manifest</ApplicationManifest>
     <DefineConstants>$(DefineConstants);MULTI_DEVICE_CANDIDATE;DISCOVERY_CANDIDATE</DefineConstants>
     <DefineConstants Condition="'$(NianFilelessPairingCandidate)' == 'true'">$(DefineConstants);FILELESS_PAIRING_CANDIDATE</DefineConstants>
+    <DefineConstants Condition="'$(NianMacProductBuild)' == 'true'">$(DefineConstants);NIAN_MAC_PRODUCT</DefineConstants>
   </PropertyGroup>
+  <Target Name="ValidateMacProductBuild" BeforeTargets="PrepareForBuild" Condition="'$(NianMacProductBuild)' == 'true'">
+    <Error Condition="'$(NianProductBuild)' == 'true' Or '$(NianFilelessPairingCandidate)' != 'true' Or '$(NianProductFilelessPairing)' != 'true' Or '$(NianFilelessPairingIsolatedTest)' == 'true' Or '$(NianPairingDiagnostics)' == 'true' Or '$(NianMacReturnResearch)' == 'true' Or '$(NianFenceResearchIsolatedTest)' == 'true' Or '$(NianEdgeCapabilityResearch)' == 'true' Or '$(NianPeerLocalRevocationResearch)' == 'true' Or '$(NianPeerEmergencyResearch)' == 'true' Or '$(NianEdgeSyntheticFixture)' == 'true' Or '$(MultiDeviceDisplayTest)' == 'true' Or '$(NianProductQa)' == 'true'" Text="Mac product build requires the product pairing mode and cannot include Windows product, isolated tests, diagnostics or research features." />
+  </Target>
+  <ItemGroup Condition="'$(NianMacProductBuild)' == 'true'"><AssemblyMetadata Include="NianMacProductBuild" Value="true" /></ItemGroup>
   <PropertyGroup Condition="'$(NianMacReturnResearch)' == 'true'">
     <DefineConstants>$(DefineConstants);NIAN_MAC_RETURN_RESEARCH</DefineConstants>
   </PropertyGroup>
@@ -17,6 +22,10 @@
     <Error Condition="!$([System.String]::Copy('$(MacReturnResearchAbsolute)').StartsWith('$(MacReturnResearchRoot)', System.StringComparison.OrdinalIgnoreCase))" Text="Mac return research artifacts must be below tests/.work." />
   </Target>
   <ItemGroup Condition="'$(NianFilelessPairingCandidate)' == 'true' And '$(NianFilelessPairingIsolatedTest)' == 'true'"><AssemblyMetadata Include="NianFilelessPairingCandidate" Value="true" /></ItemGroup>
+  <ItemGroup Condition="'$(NianDevicePackageBuildId)' != ''"><AssemblyMetadata Include="NianDevicePackageBuildId" Value="$(NianDevicePackageBuildId)" /></ItemGroup>
+  <Target Name="ValidateDevicePackageBuildMetadata" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(NianDevicePackageBuildId)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(NianDevicePackageBuildId)', '^[0-9A-F]{64}$'))" Text="Device package build ID must be an uppercase SHA-256." />
+  </Target>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.4"/>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4"/>

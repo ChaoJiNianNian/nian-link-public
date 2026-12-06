@@ -1,5 +1,81 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" InitialTargets="RequireIsolatedEdgeCapabilityResearch;RequireIsolatedEdgeSyntheticFixture">
+  <Import Project="EdgeResearchPathGuard.targets" />
   <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeCapabilityResearch)' == 'true'">
+    <DefineConstants>$(DefineConstants);NIAN_EDGE_RESEARCH</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NianEdgeSyntheticFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);NIAN_EDGE_SYNTHETIC_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <Target Name="RequireIsolatedEdgeSyntheticFixture"
+          Condition="'$(NianEdgeSyntheticFixture)' == 'true' Or $([System.String]::Copy('$(DefineConstants)').Contains('NIAN_EDGE_SYNTHETIC_FIXTURE'))">
+    <Error Condition="'$(NianEdgeSyntheticFixture)' != 'true' Or '$(NianEdgeQtIntegration)' != 'true' Or '$(NianEdgeCapabilityResearch)' != 'true' Or '$(NianProductBuild)' == 'true'" Text="Edge synthetic fixture requires the isolated Qt integration research build." />
+  </Target>
+  <PropertyGroup>
+    <_EdgeResearchRoot>$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildThisFileDirectory)../../tests/.work"))').ToUpperInvariant())</_EdgeResearchRoot>
+    <_EdgeResearchArtifacts Condition="'$(ArtifactsPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(ArtifactsPath)"))').ToUpperInvariant())</_EdgeResearchArtifacts>
+  </PropertyGroup>
+  <Target Name="RequireIsolatedEdgeCapabilityResearch" BeforeTargets="PrepareForBuild"
+          Condition="'$(NianEdgeCapabilityResearch)' == 'true' Or $([System.String]::Copy('$(DefineConstants)').Contains('NIAN_EDGE_RESEARCH'))">
+    <Error Condition="'$(NianEdgeCapabilityResearch)' != 'true' Or '$(UseArtifactsOutput)' != 'true' Or '$(_EdgeResearchArtifacts)' == '' Or '$(NianProductBuild)' == 'true'" Text="Edge capability research requires explicitly isolated test artifacts and cannot be a product build." />
+    <Error Condition="!$([System.String]::Copy('$(_EdgeResearchArtifacts)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research artifacts must remain inside tests/.work." />
+    <PropertyGroup>
+      <_EdgeOutput Condition="'$(OutputPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(OutputPath)"))').ToUpperInvariant())</_EdgeOutput>
+      <_EdgeOutDir Condition="'$(OutDir)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(OutDir)"))').ToUpperInvariant())</_EdgeOutDir>
+      <_EdgePublish Condition="'$(PublishDir)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(PublishDir)"))').ToUpperInvariant())</_EdgePublish>
+      <_EdgeBaseOutput Condition="'$(BaseOutputPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(BaseOutputPath)"))').ToUpperInvariant())</_EdgeBaseOutput>
+      <_EdgeIntermediate Condition="'$(IntermediateOutputPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(IntermediateOutputPath)"))').ToUpperInvariant())</_EdgeIntermediate>
+      <_EdgeBaseIntermediate Condition="'$(BaseIntermediateOutputPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(BaseIntermediateOutputPath)"))').ToUpperInvariant())</_EdgeBaseIntermediate>
+      <_EdgeExtensions Condition="'$(MSBuildProjectExtensionsPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildProjectDirectory)", "$(MSBuildProjectExtensionsPath)"))').ToUpperInvariant())</_EdgeExtensions>
+    </PropertyGroup>
+    <Error Condition="'$(_EdgeOutput)' == '' Or '$(_EdgeOutDir)' == '' Or '$(_EdgePublish)' == '' Or '$(_EdgeBaseOutput)' == '' Or '$(_EdgeIntermediate)' == '' Or '$(_EdgeBaseIntermediate)' == '' Or '$(_EdgeExtensions)' == ''" Text="Edge capability research requires explicit isolated output, publish and intermediate paths." />
+    <Error Condition="'$(_EdgeOutput)' != '' And !$([System.String]::Copy('$(_EdgeOutput)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research OutputPath must remain inside tests/.work." />
+    <Error Condition="'$(_EdgeOutDir)' != '' And !$([System.String]::Copy('$(_EdgeOutDir)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research OutDir must remain inside tests/.work." />
+    <Error Condition="'$(_EdgePublish)' != '' And !$([System.String]::Copy('$(_EdgePublish)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research PublishDir must remain inside tests/.work." />
+    <Error Condition="'$(_EdgeBaseOutput)' != '' And !$([System.String]::Copy('$(_EdgeBaseOutput)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research BaseOutputPath must remain inside tests/.work." />
+    <Error Condition="'$(_EdgeIntermediate)' != '' And !$([System.String]::Copy('$(_EdgeIntermediate)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research IntermediateOutputPath must remain inside tests/.work." />
+    <Error Condition="'$(_EdgeBaseIntermediate)' != '' And !$([System.String]::Copy('$(_EdgeBaseIntermediate)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research BaseIntermediateOutputPath must remain inside tests/.work." />
+    <Error Condition="'$(_EdgeExtensions)' != '' And !$([System.String]::Copy('$(_EdgeExtensions)').StartsWith('$(_EdgeResearchRoot)'))" Text="Edge capability research MSBuildProjectExtensionsPath must remain inside tests/.work." />
+    <ItemGroup>
+      <_EdgeResearchPath Include="$(ArtifactsPath)" Condition="'$(ArtifactsPath)' != ''" />
+      <_EdgeResearchPath Include="$(OutputPath)" Condition="'$(OutputPath)' != ''" />
+      <_EdgeResearchPath Include="$(OutDir)" Condition="'$(OutDir)' != ''" />
+      <_EdgeResearchPath Include="$(PublishDir)" Condition="'$(PublishDir)' != ''" />
+      <_EdgeResearchPath Include="$(BaseOutputPath)" Condition="'$(BaseOutputPath)' != ''" />
+      <_EdgeResearchPath Include="$(IntermediateOutputPath)" Condition="'$(IntermediateOutputPath)' != ''" />
+      <_EdgeResearchPath Include="$(BaseIntermediateOutputPath)" Condition="'$(BaseIntermediateOutputPath)' != ''" />
+      <_EdgeResearchPath Include="$(MSBuildProjectExtensionsPath)" Condition="'$(MSBuildProjectExtensionsPath)' != ''" />
+    </ItemGroup>
+    <NianEdgeResearchPathGuard ProjectDirectory="$(MSBuildProjectDirectory)" Paths="@(_EdgeResearchPath)" />
+  </Target>
+  <PropertyGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants>
+    <_DisplayCandidateRoot>$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildThisFileDirectory)../../tests/.work"))').ToUpperInvariant())</_DisplayCandidateRoot>
+    <_DisplayCandidateArtifacts Condition="'$(ArtifactsPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(ArtifactsPath)"))').ToUpperInvariant())</_DisplayCandidateArtifacts>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NianProductBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE;NIAN_PRODUCT_BUILD;PEER_LOCAL_REVOCATION_PRODUCT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NianProductFilelessPairing)' == 'true'">
+    <DefineConstants>$(DefineConstants);NIAN_PRODUCT_FILELESS_PAIRING</DefineConstants>
+  </PropertyGroup>
+  <Target Name="ValidateProductFilelessPairing" BeforeTargets="PrepareForBuild" Condition="'$(NianProductFilelessPairing)' == 'true'">
+    <Error Condition="('$(NianProductBuild)' != 'true' And '$(NianMacProductBuild)' != 'true') Or ('$(NianProductBuild)' == 'true' And '$(NianMacProductBuild)' == 'true') Or '$(NianFilelessPairingCandidate)' != 'true' Or '$(NianFilelessPairingIsolatedTest)' == 'true' Or '$(NianPairingDiagnostics)' == 'true'" Text="Product fileless pairing requires exactly one product build and cannot include isolated test or diagnostics options." />
+  </Target>
+  <ItemGroup Condition="'$(NianProductFilelessPairing)' == 'true'">
+    <AssemblyMetadata Include="NianProductFilelessPairing" Value="true" />
+  </ItemGroup>
+  <Target Name="RequireIsolatedDisplayCandidate" BeforeTargets="PrepareForBuild" Condition="'$(MultiDeviceDisplayTest)' == 'true'">
+    <Error Condition="'$(MultiDeviceCandidate)' != 'true' Or '$(UseArtifactsOutput)' != 'true' Or '$(_DisplayCandidateArtifacts)' == ''" Text="Display candidate requires an isolated multi-device test build." />
+    <Error Condition="!$([System.String]::Copy('$(_DisplayCandidateArtifacts)').StartsWith('$(_DisplayCandidateRoot)'))" Text="Display candidate artifacts must remain inside tests/.work." />
+  </Target>
+  <ItemGroup Condition="'$(MultiDeviceDisplayTest)' == 'true' And '$(MultiDeviceCandidate)' == 'true'">
+    <InternalsVisibleTo Include="NianDeskLink" />
+    <InternalsVisibleTo Include="NianLink.MultiDevice" />
+    <InternalsVisibleTo Include="NianLink.DiscoveryPortable" />
+    <InternalsVisibleTo Include="DisplayTopologyUi.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NianProductBuild)' == 'true'"><InternalsVisibleTo Include="NianLink.DiscoveryPortable" /></ItemGroup>
   <PropertyGroup Condition="'$(NianFenceResearchIsolatedTest)' == 'true'">
     <DefineConstants>$(DefineConstants);NIAN_FENCE_RESEARCH</DefineConstants>
     <_FenceIsolatedRoot>$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildThisFileDirectory)../../tests/.work"))').ToUpperInvariant())</_FenceIsolatedRoot>
@@ -8,6 +84,23 @@
   <Target Name="RequireIsolatedFenceResearchArtifacts" BeforeTargets="PrepareForBuild" Condition="'$(NianFenceResearchIsolatedTest)' == 'true'">
     <Error Condition="'$(UseArtifactsOutput)' != 'true' Or '$(_FenceIsolatedArtifacts)' == ''" Text="Fence research requires isolated test artifacts." />
     <Error Condition="!$([System.String]::Copy('$(_FenceIsolatedArtifacts)').StartsWith('$(_FenceIsolatedRoot)'))" Text="Fence research artifacts must remain inside tests/.work." />
+  </Target>
+  <PropertyGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <DefineConstants>$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants>
+    <_PeerRevocationRoot>$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(MSBuildThisFileDirectory)../../tests/.work"))').ToUpperInvariant())</_PeerRevocationRoot>
+    <_PeerRevocationArtifacts Condition="'$(ArtifactsPath)' != ''">$([System.String]::Copy('$([MSBuild]::NormalizeDirectory("$(ArtifactsPath)"))').ToUpperInvariant())</_PeerRevocationArtifacts>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true' Or '$(NianProductBuild)' == 'true'">
+    <ProjectReference Include="../DesktopToolbox.Core/DesktopToolbox.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <InternalsVisibleTo Include="NianLink.MultiDevice" />
+    <InternalsVisibleTo Include="NianLink.DiscoveryPortable" />
+    <AssemblyMetadata Include="NianPeerRevocationResearchRoot" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../tests/.work'))" />
+  </ItemGroup>
+  <Target Name="RequireIsolatedPeerRevocationResearch" BeforeTargets="PrepareForBuild" Condition="'$(NianPeerLocalRevocationResearch)' == 'true'">
+    <Error Condition="'$(UseArtifactsOutput)' != 'true' Or '$(_PeerRevocationArtifacts)' == '' Or '$(NianProductBuild)' == 'true'" Text="Peer revocation research requires isolated test artifacts and cannot be a product build." />
+    <Error Condition="!$([System.String]::Copy('$(_PeerRevocationArtifacts)').StartsWith('$(_PeerRevocationRoot)'))" Text="Peer revocation research artifacts must remain inside tests/.work." />
   </Target>
   <ItemGroup Condition="'$(NianFenceResearchIsolatedTest)' == 'true'">
     <AssemblyMetadata Include="NianFenceResearchRoot" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../tests/.work/fence-real-server'))" />

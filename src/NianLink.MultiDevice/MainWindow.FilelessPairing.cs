@@ -27,7 +27,7 @@ public partial class MainWindow
 #if FILELESS_PAIRING_DIAGNOSTICS
         InitializePairingDiagnostics();
 #endif
-        HostFilelessPairingStart.Visibility = Visibility.Visible;
+        HostFilelessPairingStart.Visibility = Visibility.Collapsed;
         HostFilelessPairingStart.IsEnabled = false;
         HostFilelessPairingStart.Click += StartFilelessPairing_Click;
         HostFilelessPairingCancel.Click += CancelFilelessPairing_Click;
@@ -45,6 +45,8 @@ public partial class MainWindow
         HostFilelessPairingStart.IsEnabled = HostDiscoveryPage && discoveryIsScan && !selectingCandidate && !filelessStarting &&
             unsavedInvitation is null && host is not null && run is not null && !run.Completion.IsCompleted &&
             DiscoveryChoices.SelectedItem is CandidateDiscoveryChoice;
+        if (HostFilelessPairingStart is not null && HostDiscoveryPage)
+            HostFilelessPairingStart.Visibility = DiscoveryChoices.SelectedItem is CandidateDiscoveryChoice ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void FinishFilelessPairingStatus(bool hostSide, long discoveryGeneration, long sessionGeneration, bool recoveryPending = false)
@@ -78,6 +80,7 @@ public partial class MainWindow
             return;
         }
 
+        autoDiscoveryScan.BeginPairing();
         var discoveryGeneration = discoveryUiEpoch;
         var sessionGeneration = ++filelessEpoch;
         filelessDeliveryOutcome = DeliveryOutcome.None;
@@ -147,6 +150,9 @@ public partial class MainWindow
             try
             {
                 HostDiscoveryStatus.Text = "双方已确认，正在完成配对…";
+                // A partial/unknown pairing can replace the peer grant even if the
+                // result is not returned; do not carry the old UI choice forward.
+                ForgetDisplayMode(choice.Name);
                 var completed = recovering
                     ? await session.RecoverHistoricalPairingAsync(currentPairing, session.LifetimeToken)
                     : await session.CompletePairingAsync(currentPairing, session.LifetimeToken);
@@ -165,8 +171,9 @@ public partial class MainWindow
                     await CancelTransferAsync();
                     await StopHostPreviewAsync();
                     await currentChanges.RebuildAfterFilelessPairingAsync(completed, CancellationToken.None);
+                    await RestoreHostSharingPreferencesAsync();
                     RefreshDevices();
-                    Feedback.Text = "设备已配对，共享已重启。请在对方电脑开始连接。";
+                    Feedback.Text = "设备已配对，共享已重启，等待对方连接。如未自动连接，请在对方电脑点击“开始连接”。";
                 }
                 catch
                 {
@@ -208,6 +215,7 @@ public partial class MainWindow
                 if (sessionGeneration == filelessEpoch)
                 {
                     FinishFilelessPairingStatus(true, discoveryGeneration, sessionGeneration, recoveryPending);
+                    await ResumeHostScanAfterSettledPairingAsync(discoveryGeneration, sessionGeneration);
                     filelessStarting = selectingCandidate = false;
                     RefreshFilelessPairingControls();
                     HostFilelessPairingCancel.Visibility = Visibility.Collapsed;
@@ -235,12 +243,28 @@ public partial class MainWindow
             };
             if (HostDiscoveryPage) HostDiscoveryStatus.Text = status;
             if (PeerDiscoveryPage) PeerDiscoveryStatus.Text = status;
+            if (HostDiscoveryPage) await ResumeHostScanAfterSettledPairingAsync(discoveryGeneration, expectedSessionGeneration);
         }
         catch (Exception error)
         {
             if (expectedSessionGeneration == filelessEpoch && discoveryGeneration == discoveryUiEpoch)
                 ShowFailure(error, "停止安全配对");
         }
+    }
+
+    private async Task ResumeHostScanAfterSettledPairingAsync(long discoveryGeneration, long sessionGeneration)
+    {
+        var currentVault = vault;
+        if (currentVault is null || filelessDeliveryOutcome is DeliveryOutcome.Running or DeliveryOutcome.Unknown) return;
+        try
+        {
+            var recovery = await currentVault.GetPairingRecoveryStatusAsync();
+            if (ReferenceEquals(vault, currentVault) && discoveryGeneration == discoveryUiEpoch &&
+                sessionGeneration == filelessEpoch && HostDiscoveryPage && recovery.Phase == PairingRecoveryPhase.None &&
+                filelessDeliveryOutcome is not (DeliveryOutcome.Running or DeliveryOutcome.Unknown))
+                autoDiscoveryScan.FinishPairing(settled: true);
+        }
+        catch (Exception) { /* Retain the paused state until recovery is known. */ }
     }
 
     private async Task StopFilelessPairingUiAsync()
@@ -267,10 +291,18 @@ public partial class MainWindow
         if (busy || discoveryIsScan || !PeerDiscoveryPage || run is null || incomingPromptOpen || filelessPeer.Current is not null) return;
         var request = run.GetPendingPairingRequest();
         if (request is null || request.Id == lastIncomingRequest) return;
+        if (peer is not null) return;
+        var pairingLease = peerConnectionLifecycle.TryBeginPairing();
+        if (pairingLease is null) return;
+#if DISPLAY_LINK_CANDIDATE
+        // Re-pairing revokes any earlier display selection even if it is later cancelled.
+        try { InvalidatePeerDisplayBeforePairing(); }
+        catch { pairingLease.Dispose(); throw; }
+#endif
         lastIncomingRequest = request.Id;
         incomingPromptOpen = true;
         filelessDeliveryOutcome = DeliveryOutcome.None;
-        _ = HandleFilelessPairingRequestAsync(run, request, discoveryUiEpoch, filelessEpoch);
+        _ = HandleFilelessPairingRequestAsync(run, request, discoveryUiEpoch, filelessEpoch, pairingLease);
     }
 
     private async Task ReviewHostRecoveryAsync()
@@ -281,6 +313,19 @@ public partial class MainWindow
         await Task.WhenAll(filelessHost.StopAsync(), filelessPeer.StopAsync());
         var current = vault ?? throw new InvalidOperationException("请先准备主控，再查看未完成的配对。");
         var reviewed = await current.GetPairingRecoveryStatusAsync();
+        if (reviewed.Phase == PairingRecoveryPhase.RevokedCleanup)
+        {
+            var visit = hostDiscoveryVisit;
+            var pairingEpoch = filelessEpoch;
+            var result = AskBlueConfirmation("已移除设备", $"{reviewed.PeerName} 的主控配对已移除，但仍有未完成的本机记录。清理这些记录？\n\n这不会恢复设备权限，也不会更改另一台电脑的资料。", "清理记录", CancellationToken.None);
+            if (!result) { Feedback.Text = "已保留配对遗留记录。"; return; }
+            var cleaned = await current.CleanupRevokedPairingAsync(reviewed);
+            ResumeDiscoveryAfterRevokedCleanup(cleaned, visit, pairingEpoch);
+            Feedback.Text = cleaned
+                ? "已清理主控上的遗留记录。另一台电脑仍需处理自己的配对。"
+                : "配对状态已变化，请重新查看。";
+            return;
+        }
         if (reviewed.Phase == PairingRecoveryPhase.AbortedCleanup)
         {
             Feedback.Text = await ConfirmAbortedCleanupAsync(
@@ -309,6 +354,13 @@ public partial class MainWindow
         ShowBlueNotice("未完成的配对", Feedback.Text);
     }
 
+    private void ResumeDiscoveryAfterRevokedCleanup(bool cleaned, long visit, long pairingEpoch)
+    {
+        if (cleaned && visit == hostDiscoveryVisit && pairingEpoch == filelessEpoch && HostDiscoveryPage &&
+            !filelessStarting && filelessHost.Current is null)
+            autoDiscoveryScan.FinishPairing(settled: true);
+    }
+
     private static async Task<string> ConfirmAbortedCleanupAsync(Func<bool> confirm, Func<Task<bool>> cleanup)
     {
         if (!confirm()) return "已保留终止配对的遗留记录。";
@@ -327,6 +379,8 @@ public partial class MainWindow
     {
         if (filelessStarting || filelessHost.Current is not null || filelessPeer.Current is not null || incomingPromptOpen)
             throw new InvalidOperationException("请先停止正在进行的安全配对。");
+        if (peer is not null) throw new InvalidOperationException("请先停止当前连接。");
+        using var pairingLease = peerConnectionLifecycle.TryBeginPairing() ?? throw new InvalidOperationException("正在启动连接，请稍后再查看配对。");
         await Task.WhenAll(filelessHost.StopAsync(), filelessPeer.StopAsync());
         await EnsurePeerStoreAsync();
         var current = peerStore!;
@@ -348,16 +402,17 @@ public partial class MainWindow
     {
         PairingRecoveryPhase.None => "当前没有未完成的配对。",
         PairingRecoveryPhase.AwaitingPeer or PairingRecoveryPhase.CommittedAwaitingPeer =>
-            "上次配对的结果待确认。恢复开放后，请在主控重新发现并选择原设备，双方再次核对指纹。",
+            "上次配对的结果待确认。请在被控电脑点击“允许被发现 30 秒”，再在主控选择原设备，双方重新核对指纹以尝试恢复。",
         PairingRecoveryPhase.CompletedAwaitingHost =>
-            "本机已保存配对记录，正在等待主控完成确认。恢复开放后，请在主控重新发现并选择本机，双方再次核对指纹。",
+            "本机已保存配对记录，正在等待主控完成确认。请点击“允许被发现 30 秒”，再在主控选择本机，双方重新核对指纹以尝试恢复。如果主控已移除旧设备，请保留本机记录，暂时不要删除。",
         PairingRecoveryPhase.EvidenceProblem => "上次配对资料需要检查。请保留现有资料。",
         _ => "配对状态需要重新检查。"
     };
 
     private async Task HandleFilelessPairingRequestAsync(CandidateDiscoveryRun run, PairingIncomingRequest request,
-        long discoveryGeneration, long sessionGeneration)
+        long discoveryGeneration, long sessionGeneration, IDisposable pairingLease)
     {
+        using var pairingReservation = pairingLease;
         Task? remote = null;
         CancellationTokenSource? prompt = null;
         try
@@ -426,6 +481,7 @@ public partial class MainWindow
                 var invitation = currentStore.Get() ?? throw new InvalidOperationException("配对资料暂不可用。");
                 peerReceiveDirectory = peerSettings!.Get(InvitationKey(invitation)).ReceiveDirectory;
                 peerClipboardEnabled = false; peerClipboardCursor = null; peerPairingConfirmed = true;
+                autoPeerConnection.NewPairingConfirmed();
                 filelessDeliveryOutcome = DeliveryOutcome.Completed;
                 Feedback.Text = "配对已保存。现在可以开始连接。";
                 RefreshPairingGuide();
@@ -451,6 +507,11 @@ public partial class MainWindow
         }
         finally
         {
+#if DISPLAY_LINK_CANDIDATE
+            // Also retire any selection rechecked while pairing was in flight,
+            // whether it completed, failed or was cancelled.
+            InvalidatePeerDisplayBeforePairing();
+#endif
             if (ReferenceEquals(incomingPromptCancellation, prompt)) incomingPromptCancellation = null;
             if (sessionGeneration == filelessEpoch)
             {

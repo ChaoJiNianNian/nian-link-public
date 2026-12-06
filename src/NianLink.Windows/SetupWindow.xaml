@@ -249,7 +249,7 @@
                             <TextBlock x:Name="MonitorFeedback" Text="先检测显示器，再选择你的设备。" Style="{StaticResource Label}" Margin="0,9,0,0"/>
                             <Button Content="检测显示器" Style="{StaticResource Action}" HorizontalAlignment="Left" Click="Monitors_Click" Margin="0,12,0,0"/>
                             <TextBlock Text="两台电脑分别接在哪个接口？" Foreground="{StaticResource Text}" FontWeight="SemiBold" FontSize="13" Margin="0,20,0,5"/>
-                            <TextBlock Text="根据显示器线缆选择；下方是显示器支持的接口。" Style="{StaticResource Label}" Margin="0,0,0,10"/>
+                            <TextBlock Text="接口由显示器报告，名称仅供参考，请根据实际连接核对。" Style="{StaticResource Label}" Margin="0,0,0,10"/>
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0"><TextBlock Text="Windows 连接的接口" Style="{StaticResource Label}" Margin="0,0,0,6"/>
                                     <ComboBox x:Name="WindowsInputChoice" Style="{StaticResource Choice}" DisplayMemberPath="Label" SelectedValuePath="Code" AutomationProperties.Name="Windows 连接的接口"/>

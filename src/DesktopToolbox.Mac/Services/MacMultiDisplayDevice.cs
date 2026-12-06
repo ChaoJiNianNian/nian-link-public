@@ -4,7 +4,7 @@ using DesktopToolbox.Mac.Services.Display;
 namespace DesktopToolbox.Mac.Services;
 
 /// <summary>Resolves an approved cross-platform display to one unambiguous local Mac display.</summary>
-public sealed class MacMultiDisplayDevice : IMultiPeerDisplayDevice
+public sealed class MacMultiDisplayDevice : IMultiPeerDisplayDevice, IDisplayOperationLifetime
 {
     private readonly IMacDisplayControl bridge;
     private readonly string monitor;
@@ -13,6 +13,7 @@ public sealed class MacMultiDisplayDevice : IMultiPeerDisplayDevice
     private readonly Func<bool> visiblePathConfirmed;
     private readonly object sync = new();
     private uint? observed;
+    public bool HasUnresolvedOperation => bridge is IDisplayOperationLifetime { HasUnresolvedOperation: true };
 
     public MacMultiDisplayDevice(MacDisplayBridgeProcess bridge, string monitor, MacDisplayIdentity identity,
         IEnumerable<uint> approvedInputs, Func<bool> visiblePathConfirmed)
@@ -48,6 +49,11 @@ public sealed class MacMultiDisplayDevice : IMultiPeerDisplayDevice
         uint? prior; lock (sync) { prior = observed; observed = null; }
         if (requestedMonitor != monitor || prior is null || prior == input || !approvedInputs.Contains(input) || !visiblePathConfirmed() || !await HasUniqueDisplayAsync(ct))
             throw new InvalidOperationException("显示器当前输入或身份未确认。");
+        // The display may have changed since the caller's earlier observation. Do not
+        // overwrite a different or unreadable input based on that stale observation.
+        var current = await bridge.ReadInputAsync(identity, ct);
+        if (!current.Ok || current.CurrentInput != prior)
+            throw new InvalidOperationException("显示器当前输入已变化或无法确认。");
         if (!visiblePathConfirmed()) throw new InvalidOperationException("显示器当前画面已变化。");
         var result = await bridge.SetInputAsync(identity, checked((ushort)input), ct);
         return result.CommandAccepted ? new("acceptedUnverified", "显示器已接受命令，请确认实际画面。") : new("failed", "显示器未接受切换命令。");

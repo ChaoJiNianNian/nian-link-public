@@ -22,6 +22,20 @@ public sealed class MultiScreenDisplayCoordinator : IUnifiedDisplayControl, IDis
     private readonly TimeSpan wait;
 
     public bool HasUnresolvedOperation => screens.Pending is not null;
+    internal bool UsesRouter(IMultiScreenDisplayRouter candidate) => ReferenceEquals(router, candidate);
+    internal MultiScreenDisplayState ScreenState => screens;
+#if DISPLAY_LINK_CANDIDATE
+    private string? reconciliationError;
+    internal string? ReconciliationError => Volatile.Read(ref reconciliationError);
+    internal void SetReconciliationError(string? error) => Volatile.Write(ref reconciliationError, error);
+    // The operation can be terminal yet still require an actual observation.
+    // Other devices with independent screens are not blocked by that state.
+    internal bool IsBlockedForTarget(string target)
+    {
+        var affected = topology.AutomaticScreensForDevice(target);
+        return affected.Count > 0 && (screens.Pending is not null || affected.Any(screen => screens.GetUnconfirmedSwitch(screen) is not null));
+    }
+#endif
 
     public MultiScreenDisplayCoordinator(MultiScreenTopology topology, MultiScreenDisplayState screens,
         Func<CancellationToken, Task<DeskLinkState>> keyboard, IMultiScreenDisplayRouter router, TimeSpan wait)
@@ -42,7 +56,7 @@ public sealed class MultiScreenDisplayCoordinator : IUnifiedDisplayControl, IDis
         catch (ArgumentException) { return new("failed", "目标电脑未在屏幕配置中。"); }
         if (affected.Count == 0) return new("disabled");
         var focus = await keyboard(cancellationToken);
-        if (focus.ProcessState != DeskLinkProcessState.Running || !focus.NativeControlAvailable ||
+        if (MultiPeerDisplayIntentGuard.IsInputOnlyState(focus) || focus.ProcessState != DeskLinkProcessState.Running || !focus.NativeControlAvailable ||
             focus.Revision < 0 || focus.ActiveComputer is not { } active || !string.Equals(active, target, StringComparison.Ordinal))
             return new("failed", "键鼠目标尚未确认，未切换显示器。");
         var uncertain = false;
@@ -53,7 +67,7 @@ public sealed class MultiScreenDisplayCoordinator : IUnifiedDisplayControl, IDis
             if (!firstScreen)
             {
                 var latest = await keyboard(cancellationToken);
-                if (latest.ProcessState != DeskLinkProcessState.Running || !latest.NativeControlAvailable ||
+                if (MultiPeerDisplayIntentGuard.IsInputOnlyState(latest) || latest.ProcessState != DeskLinkProcessState.Running || !latest.NativeControlAvailable ||
                     latest.ActiveComputer != active || latest.Revision != focus.Revision)
                     return new("failed", "键鼠状态已变化，停止后续显示器切换。");
             }
@@ -92,7 +106,12 @@ public sealed class MultiScreenDisplayCoordinator : IUnifiedDisplayControl, IDis
             if (status == "failed") return new("failed", outcome.Error ?? "显示器切换未确认。");
             if (status == "acceptedUnverified") uncertain = true;
         }
-        return uncertain ? new("acceptedUnverified", "显示器已接受命令，请确认实际画面。") : new("verified");
+        var result = uncertain ? new DisplaySwitchOutcome("acceptedUnverified", "显示器已接受命令，请确认实际画面。") : new DisplaySwitchOutcome("verified");
+#if DISPLAY_LINK_CANDIDATE
+        return result with { DriverFinished = true };
+#else
+        return result;
+#endif
     }
 
     public void ConfirmManualSwitch(Guid id, bool confirmed)

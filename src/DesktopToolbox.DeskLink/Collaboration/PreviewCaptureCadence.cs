@@ -3,7 +3,7 @@ namespace DesktopToolbox.DeskLink.Collaboration;
 /// <summary>Throttles image capture only; connection, clipboard and demand renewal keep their own polling cadence.</summary>
 public sealed class PreviewCaptureCadence(TimeProvider? clock = null)
 {
-    public const int DefaultRefreshSeconds = 30;
+    public const int DefaultRefreshSeconds = 1;
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly object gate = new();
     private bool active;

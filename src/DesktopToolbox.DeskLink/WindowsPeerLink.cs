@@ -10,6 +10,9 @@ public class MultiPeerClientLink : IAsyncDisposable, IDeskflowPreviewControl
     private readonly MultiPeerControlClient control;
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool disposed;
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+    private readonly string researchProfileDirectory;
+#endif
     public bool OwnsLiveProcess(int processId) => !disposed && keyboard.OwnsLiveProcess(processId);
     public bool PreviewHandoffSupported => !disposed;
     public string PreviewReturnShortcut => "请使用归还按钮";
@@ -18,6 +21,9 @@ public class MultiPeerClientLink : IAsyncDisposable, IDeskflowPreviewControl
     public MultiPeerClientLink(string profileDirectory, string enginePath, MultiPeerInvitation invitation,
         bool userApproved, DeskflowSessionDependencies? dependencies = null)
     {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        researchProfileDirectory = Path.GetFullPath(profileDirectory);
+#endif
         var options = MultiPeerClientProfile.Create(profileDirectory, enginePath, invitation, userApproved);
         keyboard = new DeskflowSession(options, dependencies);
         control = new MultiPeerControlClient(invitation, userApproved);
@@ -108,6 +114,31 @@ public class MultiPeerClientLink : IAsyncDisposable, IDeskflowPreviewControl
         try { if (!disposed) await keyboard.StopAsync(ct); }
         finally { gate.Release(); }
     }
+
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+    // Holds this exact owner's gate across use of the stopped keyboard evidence.
+    // Only a caller that also owns the UI lifecycle may use this research lease.
+    internal async Task<IAsyncDisposable?> AcquireStoppedResearchLeaseAsync(string expectedProfile, CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (disposed || !string.Equals(researchProfileDirectory, Path.GetFullPath(expectedProfile), StringComparison.OrdinalIgnoreCase))
+            { gate.Release(); return null; }
+            var evidence = await keyboard.StopWithExitEvidenceForResearchAsync(ct);
+            if (!await keyboard.IsCurrentStoppedEvidenceForResearchAsync(evidence, ct))
+            { gate.Release(); return null; }
+            return new ResearchStoppedLease(gate);
+        }
+        catch { gate.Release(); throw; }
+    }
+
+    private sealed class ResearchStoppedLease(SemaphoreSlim held) : IAsyncDisposable
+    {
+        private SemaphoreSlim? gate = held;
+        public ValueTask DisposeAsync() { Interlocked.Exchange(ref gate, null)?.Release(); return ValueTask.CompletedTask; }
+    }
+#endif
 
     public async ValueTask DisposeAsync()
     {

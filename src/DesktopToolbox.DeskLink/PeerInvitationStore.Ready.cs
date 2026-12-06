@@ -70,6 +70,9 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             delivery.EnsureCurrent(ct);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(delivery.Identity, receipt.StageId, ct).ConfigureAwait(false);
+#endif
             if (delivery.IsHost) throw new InvalidOperationException("Only the peer can record READY.");
             var reservation = await ReadReservationAsync(ct).ConfigureAwait(false);
             if (delivery.RequiresPeerReservation(ct) && reservation is null)
@@ -77,6 +80,9 @@ public sealed partial class PeerInvitationStore
             RejectExistingReadyEvidence(allowReservation: reservation is not null);
             var pending = await ReadPendingAsync(ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The pending invitation is missing.");
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+#endif
             if (reservation is not null) ValidateReservedInvitation(delivery, reservation, pending.Identity, pending.Invitation, receipt, ct);
             await RejectAbortedHistoricalIdentityAsync(pending.Identity, ct).ConfigureAwait(false);
             await EnsurePairingHistoryCapacityAsync(ct).ConfigureAwait(false);
@@ -147,6 +153,9 @@ public sealed partial class PeerInvitationStore
 
     private async Task<byte[]> ReadReadyEvidenceFileAsync(string path, CancellationToken ct)
     {
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+        RejectLocalRevocationMarker();
+#endif
         RejectLinks(path);
         if (Directory.Exists(path)) throw new InvalidDataException("Protected pairing evidence path is a directory.");
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
@@ -171,11 +180,17 @@ public sealed partial class PeerInvitationStore
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             delivery.EnsureCurrent(ct);
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryIdentityLockedAsync(delivery.Identity, receipt.StageId, ct).ConfigureAwait(false);
+#endif
             var status = await InspectPairingRecoveryLockedAsync(ct).ConfigureAwait(false);
             if (status.Phase != PairingRecoveryPhase.AwaitingPeer)
                 throw new InvalidOperationException("Peer pairing evidence is unavailable.");
             var pending = await ReadPendingAsync(ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Peer pending invitation is unavailable.");
+#if PEER_LOCAL_REVOCATION_RESEARCH || PEER_LOCAL_REVOCATION_PRODUCT
+            await RejectResearchHistoryTokenLockedAsync(pending.Invitation.Token, ct).ConfigureAwait(false);
+#endif
             var encrypted = await ReadReadyEvidenceFileAsync(ReadyEvidencePath, ct).ConfigureAwait(false);
             var plain = protector.Unprotect(encrypted);
             try
