@@ -573,8 +573,10 @@ public sealed partial class MacMultiDeviceWindow
     /// <summary>页面切换时补加载：发现页首次进入自动读取网络接口；设置页刷新真实权限状态。</summary>
     private void OnPageShown(string page)
     {
+#if DISCOVERY_CANDIDATE
         if (page == "发现与配对" && discoveryNetworks is not null && discoveryNetworks.ItemsSource is null && discoveryRefreshButton is not null)
             discoveryRefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+#endif
         if (page == "设置与权限") RefreshSettingsLive();
     }
 
