@@ -172,10 +172,15 @@ public partial class MainWindow
     private void RefreshDisplayStatusCard()
     {
         if (HostDisplayAutoSwitchValue is null) return;
+#if DISPLAY_LINK_CANDIDATE
         HostDisplayAutoSwitchValue.Text = hostAnchorRuntime is not null ? "已启用" : "未启用";
         HostDisplayLastSwitchValue.Text = hostAnchorRuntime is not null
             ? (hostAnchorErrorDisplayed ? "需要确认" : "键鼠控制权变化时自动切换")
             : "—";
+#else
+        HostDisplayAutoSwitchValue.Text = "未启用";
+        HostDisplayLastSwitchValue.Text = "—";
+#endif
     }
 
     private void EditDisplayInterfaces_Click(object sender, RoutedEventArgs e)

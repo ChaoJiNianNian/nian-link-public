@@ -273,9 +273,15 @@ public partial class MainWindow
         HostTopologyDetailInterface.Text = label.Length == 0 ? "未分配接口" : label;
         HostTopologyDetailInterfaceMeta.Text = label.Length == 0 ? "在显示器页分配接口" : "共用屏接口 · 可在显示器页修改";
         HostTopologyDetailStatus.Text = active ? "使用中" : isConnected ? "已连接" : "未连接";
+#if DISPLAY_LINK_CANDIDATE
         HostTopologyDetailAutoSwitch.Text = hostAnchorRuntime is not null ? "开" : "关";
         HostTopologyDetailLastConfirm.Text = "—";
         HostTopologyDetailScreen.Text = hostAnchorRuntime is null ? "—" : hostAnchorErrorDisplayed ? "需要确认" : "已核对接线";
+#else
+        HostTopologyDetailAutoSwitch.Text = "关";
+        HostTopologyDetailLastConfirm.Text = "—";
+        HostTopologyDetailScreen.Text = "—";
+#endif
         if (HostTopologySwitchButton is not null) HostTopologySwitchButton.IsEnabled = isConnected;
     }
 
