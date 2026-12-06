@@ -57,7 +57,7 @@
 ## 下载与运行（0.3.2 内测）
 
 - [GitHub Releases](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 提供可直接运行的测试包：
-  - Windows 主控端 / 被控端：解压后运行 NianLink.DiscoveryPortable.exe（自包含，无需安装 .NET）
+  - Windows 主控端 / 被控端：解压后保留 Keyboard 文件夹并运行 NianLink.DiscoveryPortable.exe（自包含，无需安装 .NET；内含键鼠引擎）
   - macOS 被控端：Apple Silicon，解压后把 NianDeskLink.app 拖到“应用程序”，右键打开
 - 测试包未签名/未公证，系统会提示风险；首次配对两端需核对指纹，macOS 需授予辅助功能与屏幕录制权限。
 - 当前为实验性内测：两台被控实测通过，断线恢复、四台同时在线与正式安装器仍未验收。
