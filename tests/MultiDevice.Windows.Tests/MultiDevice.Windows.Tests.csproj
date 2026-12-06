@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="../TestSupport/PortableTestWorkRoot.cs" Link="PortableTestWorkRoot.cs" />
+  </ItemGroup>
   <PropertyGroup><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWPF>true</UseWPF><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><DefineConstants>$(DefineConstants);PEER_LIFECYCLE_TESTS</DefineConstants></PropertyGroup>
   <PropertyGroup Condition="'$(MultiDeviceDisplayTest)' == 'true'"><DefineConstants>$(DefineConstants);DISPLAY_LINK_CANDIDATE</DefineConstants></PropertyGroup>
   <PropertyGroup Condition="'$(NianPeerLocalRevocationResearch)' == 'true'"><DefineConstants>$(DefineConstants);PEER_LOCAL_REVOCATION_RESEARCH</DefineConstants></PropertyGroup>

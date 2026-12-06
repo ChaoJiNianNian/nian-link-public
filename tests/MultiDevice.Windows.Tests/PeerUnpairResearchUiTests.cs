@@ -11,6 +11,7 @@ using DesktopToolbox.DeskLink.Collaboration;
 using NianLink.MultiDevice;
 #if RESEARCH_HIGH_LEVEL_PAIRING
 using NianLink.CandidateDiscovery;
+using NianLink.TestSupport;
 #endif
 
 namespace MultiDevice.Windows.Tests;
@@ -42,7 +43,7 @@ public sealed class PeerUnpairResearchUiTests
 
     private static async Task RunScenario()
     {
-        var profile = Path.Combine(@"D:\Projects\nian-link\tests\.work", "peer-unpair-ui-" + Guid.NewGuid().ToString("N"));
+        var profile = Path.Combine(TestWorkRoot.Directory, "peer-unpair-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(profile);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         await PrivateFiles.EnsureCertificateAsync(Path.Combine(profile, "host.pem"), timeout.Token);

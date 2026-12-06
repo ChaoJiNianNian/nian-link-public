@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using DesktopToolbox.DeskLink;
 using DesktopToolbox.DeskLink.Collaboration;
 using DesktopToolbox.DeskLink.Coordination;
+using NianLink.TestSupport;
 
 namespace MultiPeerTrust.Tests;
 
@@ -22,7 +23,7 @@ public sealed partial class VaultTests
     private async Task OwnedSyntheticQtEdgeDispatchCore(bool disconnect, bool roundTrip, bool displayTimeout)
     {
         Assert.True(int.TryParse(Environment.GetEnvironmentVariable("NIAN_EDGE_SYNTHETIC_FIXTURE_PID"), out var pid) && pid > 0);
-        var root = Path.Combine(@"D:\Projects\nian-link\tests\.work", "edge-native-manager-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestWorkRoot.Directory, "edge-native-manager-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var protector = new EdgeReadProtector();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(Path.Combine(root, "vault"), protector);
@@ -112,7 +113,7 @@ public sealed partial class VaultTests
     {
         var pidValue = Environment.GetEnvironmentVariable("NIAN_EDGE_SYNTHETIC_FIXTURE_PID");
         Assert.True(int.TryParse(pidValue, out var pid) && pid > 0, "The orchestrator must supply its own synthetic Qt fixture PID.");
-        var root = Path.Combine(@"D:\Projects\nian-link\tests\.work", "edge-native-managed-e2e-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(TestWorkRoot.Directory, "edge-native-managed-e2e-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var protector = new EdgeReadProtector();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(Path.Combine(root, "vault"), protector);

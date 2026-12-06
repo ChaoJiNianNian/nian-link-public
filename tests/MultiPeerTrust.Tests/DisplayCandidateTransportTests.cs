@@ -6,6 +6,7 @@ using DesktopToolbox.DeskLink;
 using DesktopToolbox.DeskLink.Collaboration;
 using DesktopToolbox.DeskLink.Coordination;
 using NianLink.Windows;
+using NianLink.TestSupport;
 
 namespace MultiPeerTrust.Tests;
 
@@ -461,7 +462,7 @@ public sealed partial class DisplayCandidateTransportTests
         public static async Task<Environment> CreateAsync(VerifiedLanBinding? binding = null, bool offerMode = false, TimeProvider? offerClock = null)
         {
             var owner = Guid.NewGuid().ToString("N");
-            var work = Path.GetFullPath("D:\\Projects\\nian-link\\tests\\.work");
+            var work = TestWorkRoot.Directory;
             for (var current = work; current is not null; current = Path.GetDirectoryName(current))
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked test path is not allowed.");
             var path = Path.Combine(work, "tls-candidate-" + owner);
@@ -502,7 +503,7 @@ public sealed partial class DisplayCandidateTransportTests
             try { await Server.DisposeAsync(); } catch (InvalidOperationException) { }
             await identity.DisposeAsync(); await Vault.DisposeAsync();
             var absolute = Path.GetFullPath(path);
-            var work = Path.GetFullPath("D:\\Projects\\nian-link\\tests\\.work");
+            var work = TestWorkRoot.Directory;
             var name = Path.GetFileName(absolute);
             if (!string.Equals(Path.GetDirectoryName(absolute), work, StringComparison.OrdinalIgnoreCase) ||
                 !name.StartsWith("tls-candidate-", StringComparison.Ordinal) ||

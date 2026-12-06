@@ -4,6 +4,7 @@ using System.Reflection;
 using DesktopToolbox.DeskLink;
 using DesktopToolbox.DeskLink.Collaboration;
 using DesktopToolbox.DeskLink.Coordination;
+using NianLink.TestSupport;
 
 namespace MultiPeerTrust.Tests;
 
@@ -195,7 +196,7 @@ public sealed partial class VaultTests
         public long ModeRevision;
         public static async Task<EdgeReadFixture> StartAsync(bool installAnchor = true)
         {
-            var root = Path.Combine(@"D:\Projects\nian-link\tests\.work", "edge-anchor-synthetic-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(TestWorkRoot.Directory, "edge-anchor-synthetic-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             var protector = new EdgeReadProtector();
             var vault = await MultiDeviceCredentialVault.OpenAsync(Path.Combine(root, "vault"), protector);

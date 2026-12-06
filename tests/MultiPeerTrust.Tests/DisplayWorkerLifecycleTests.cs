@@ -5,6 +5,7 @@ using DesktopToolbox.DeskLink;
 using DesktopToolbox.DeskLink.Collaboration;
 using DesktopToolbox.DeskLink.Coordination;
 using NianLink.Windows;
+using NianLink.TestSupport;
 
 namespace MultiPeerTrust.Tests;
 
@@ -341,7 +342,7 @@ public sealed class DisplayWorkerLifecycleTests
 
         public static async Task<Environment> CreateAsync()
         {
-            var work = Path.GetFullPath(@"D:\Projects\nian-link\tests\.work");
+            var work = TestWorkRoot.Directory;
             for (var current = work; current is not null; current = Path.GetDirectoryName(current))
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked test path is not allowed.");
             var name = "worker-lifecycle-" + Guid.NewGuid().ToString("N");

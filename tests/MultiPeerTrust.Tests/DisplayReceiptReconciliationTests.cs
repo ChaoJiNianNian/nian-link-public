@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using DesktopToolbox.DeskLink;
 using DesktopToolbox.DeskLink.Coordination;
 using NianLink.Windows;
+using NianLink.TestSupport;
 
 namespace MultiPeerTrust.Tests;
 
@@ -301,7 +302,7 @@ public sealed class DisplayReceiptReconciliationTests
         public Guid Session => Candidate.SessionId;
         public static async Task<TestEnvironment> CreateAsync()
         {
-            const string work = "D:\\Projects\\nian-link\\tests\\.work";
+            var work = TestWorkRoot.Directory;
             RejectLinks(work);
             var owner = Guid.NewGuid().ToString("N");
             var root = Path.Combine(work, "receipt-evidence-" + owner);
@@ -366,7 +367,7 @@ public sealed class DisplayReceiptReconciliationTests
 
         private static void RemoveOwnedTestDirectory(string root, string owner)
         {
-            const string work = "D:\\Projects\\nian-link\\tests\\.work";
+            var work = TestWorkRoot.Directory;
             var full = Path.GetFullPath(root);
             if (!Guid.TryParseExact(owner, "N", out _) ||
                 !string.Equals(Path.GetDirectoryName(full), Path.GetFullPath(work), StringComparison.OrdinalIgnoreCase) ||

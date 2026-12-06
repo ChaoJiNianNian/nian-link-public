@@ -2,6 +2,7 @@
 using System.Reflection;
 using System.Text.Json;
 using DesktopToolbox.DeskLink;
+using NianLink.TestSupport;
 
 namespace DeskLink.Tests;
 
@@ -249,7 +250,7 @@ public sealed class EdgeCapabilitySessionResearchTests
 
         public static async Task<Fixture> StartAsync()
         {
-            var folder = Path.Combine(@"D:\Projects\nian-link\tests\.work", "edge-session-data-" + Guid.NewGuid().ToString("N"));
+            var folder = Path.Combine(TestWorkRoot.Directory, "edge-session-data-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             var (originalClient, originalPeer) = ControlProtocolTests.Duplex();
             var (nativeClient, nativePeer) = ControlProtocolTests.Duplex();

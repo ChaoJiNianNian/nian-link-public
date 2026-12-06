@@ -1,11 +1,12 @@
 using System.IO;
 using NianLink.Smoke;
+using NianLink.TestSupport;
 
 namespace NianLink.Smoke.Tests;
 
 public sealed class IsolationTests
 {
-    private const string Parent = @"D:\Projects\nian-link\tests\.work\standalone-profile";
+    private static readonly string Parent = Path.Combine(TestWorkRoot.Directory, "standalone-profile");
 
     [Fact]
     public void OnlyAnAbsoluteGuidDirectlyUnderTheDedicatedParentIsAccepted()
@@ -16,7 +17,7 @@ public sealed class IsolationTests
             "relative", @"C:\Users\Someone\AppData\Local\DesktopToolbox",
             @"D:\NianDesktopToolbox", Parent, Parent + "-outside\\" + Guid.NewGuid().ToString("N"),
             Parent + "\\..\\" + Guid.NewGuid().ToString("N"), Parent + "\\nested\\" + Guid.NewGuid().ToString("N"),
-            Parent + "\\not-a-guid", @"\\?\D:\Projects\nian-link\tests\.work\standalone-profile\" + Guid.NewGuid().ToString("N")
+            Parent + "\\not-a-guid", @"\\?\" + Parent + "\\" + Guid.NewGuid().ToString("N")
         }) Assert.ThrowsAny<ArgumentException>(() => SmokeProfilePolicy.Validate(other, Parent));
     }
 

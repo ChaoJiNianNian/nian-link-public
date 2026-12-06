@@ -9,12 +9,13 @@ using DesktopToolbox.App.DeskLink;
 using DesktopToolbox.App.Hosting;
 using DesktopToolbox.Core;
 using DesktopToolbox.Windows.DeskSwitch;
+using NianLink.TestSupport;
 
 namespace NianLink.Smoke;
 
 internal static class Program
 {
-    private const string AllowedParent = @"D:\Projects\nian-link\tests\.work\standalone-profile";
+    private static readonly string AllowedParent = Path.Combine(TestWorkRoot.Directory, "standalone-profile");
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateDirectoryW(string path, nint securityAttributes);

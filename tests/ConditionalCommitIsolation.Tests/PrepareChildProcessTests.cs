@@ -117,7 +117,7 @@ public sealed partial class LiveTlsConsentCapabilityTests
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "tests", "ConditionalCommitIsolation.Tests", "ConditionalCommitIsolation.Tests.csproj"))) root = root.Parent;
         if (root is null) throw new InvalidOperationException("Test project root unavailable.");
-        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? @"D:\Projects\pc-toolbox\.tools\dotnet\dotnet.exe";
+        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         var info = new ProcessStartInfo(dotnet) { WorkingDirectory = root.FullName, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in new[] { "test", "tests/ConditionalCommitIsolation.Tests/ConditionalCommitIsolation.Tests.csproj", "-c", "Release", "--no-build", "--nologo", "--filter", "FullyQualifiedName~MarkerAndOldDataSurviveTerminationOfIsolatedChild", "--logger", "console;verbosity=quiet" }) info.ArgumentList.Add(arg);
         info.Environment["NIAN_PREPARE_CHILD"] = "1"; info.Environment["NIAN_PREPARE_HOST_ROOT"] = hostRoot;
