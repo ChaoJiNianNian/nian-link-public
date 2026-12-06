@@ -49,3 +49,10 @@ GitHub Desktop 的官方图文说明：[创建并发布第一个仓库](https://
 - 仓库自带检查通过：`test_public_source_candidate.py`（53 项）、`test_github_screenshots.py`（4 项）、`test_ci_workflow.py`（8 项）；`test_qt_config_summary.py`（5 项）在 macOS 默认临时目录（`/var` 为符号链接）下会误报，改用真实路径的 `TMPDIR` 后通过，GitHub Actions 的 Windows 环境不受影响。
 - `nianlink-release/`（安装包、截图、发版手册）是独立交付物，不要混入源码仓库；`vendor/` 中的第三方二进制由 `.gitignore` 排除，构建原生组件仍需单独准备并遵守许可。
 - 文档中仍保留少量内部机器名与验收记录（内网 IP 已清理）；私有仓库可以保留，决定公开前建议再统一处理。
+
+## 2026-12-06 上传记录
+
+- 已按用户要求把本次审核快照推送到公开仓库 https://github.com/ChaoJiNianNian/nian-link-public（默认分支 main，提交 a48af1a，1509 个文件）。
+- 仓库简介（About）已改为中英双语，并补充 topics：remote-desktop、keyboard-mouse-sharing、screen-sharing、file-transfer、clipboard、windows、macos、dotnet、wpf、avalonia、deskflow、lan。
+- README / README.en.md 已更新为 0.3.2 状态，补充技术栈、快速开始、限制与许可提示。
+- 说明：这次上传是源码快照，不代表第三方许可与对应源码审查已经完成；公开后可被他人下载或复制，请勿把未审核的凭据、用户资料或安装包继续放入该仓库。
