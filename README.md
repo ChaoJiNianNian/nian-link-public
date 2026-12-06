@@ -54,6 +54,14 @@
 - 从源码构建：[构建说明](docs/BUILDING.md)；需要 .NET 10 SDK，Mac 端需要 macOS 14+ 与 Xcode Command Line Tools，原生预览/显示桥组件需另行准备。
 - 仓库自检：托管测试、界面渲染检查与公开源码检查脚本见 `tests/` 与 `scripts/`。
 
+## 下载与运行（0.3.2 内测）
+
+- [GitHub Releases](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 提供可直接运行的测试包：
+  - Windows 主控端 / 被控端：解压后运行 NianLink.DiscoveryPortable.exe（自包含，无需安装 .NET）
+  - macOS 被控端：Apple Silicon，解压后把 NianDeskLink.app 拖到“应用程序”，右键打开
+- 测试包未签名/未公证，系统会提示风险；首次配对两端需核对指纹，macOS 需授予辅助功能与屏幕录制权限。
+- 当前为实验性内测：两台被控实测通过，断线恢复、四台同时在线与正式安装器仍未验收。
+
 首次配对需两端用户核对设备指纹并确认；macOS 的辅助功能和屏幕录制权限需由用户本人授予。配对文件包含凭据，请勿公开或随源码提交。
 
 ## 项目状态与限制
