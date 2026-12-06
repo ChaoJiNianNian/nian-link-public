@@ -56,7 +56,11 @@ public class GenericMonitorDetectionTests
     {
         var inputs = MonitorInputCapabilities.Parse("vcp(60(0F 10 11))");
         var screen = new DisplayMonitorInfo("id", "screen", 15, inputs, true, "");
-        Assert.All(DisplayInputSelection.Choices(screen), choice => Assert.Contains("需确认", choice.Label));
+        // The dropdown keeps the reported names short; the “names are display hints”
+        // caveat is shown once in the page status line instead of every option.
+        Assert.Equal(new[] { "DisplayPort 1", "DisplayPort 2", "HDMI 1" },
+            DisplayInputSelection.Choices(screen).Select(choice => choice.Label));
+        Assert.All(DisplayInputSelection.Choices(screen), choice => Assert.DoesNotContain("需确认", choice.Label));
     }
 
     [Fact]
@@ -65,10 +69,8 @@ public class GenericMonitorDetectionTests
         const string capabilities = "(prot(monitor)type(lcd)model(Legion Y27q-30)cmds(01 02 03 07 0C E3 F3)vcp(02 04(4C 31 2E 32) 05 08 10 12 14(01 05 06 08 0B) 16 18 1A 52 72(05 78 FB 50 64 78 8C A0) 60(11 12 0F) AC AE B2 B6 C8 C9 CC(02 03 04 05 06 09 0A 0D) DF C6(03 00 DF 00 C0 C4 00 78 00 88 80 00 C8 00 64 00 00 00 00) C9(4C) 86(02 05) F6(02) F7(01(04) 02 09(01 03(05 78 FB 50 64 78 8C A0) 04(00 03 04 05 06)) 0A(01 03(05 78 FB 50 64 78 8C A0) 04(00 03 04 05 06)) 0B(00 01) 1C) F8(01(04) 02 09(01 03(05 78 FB 50 64 78 8C A0) 04(00 03 04 05 06)) 0A(01 03(05 78 FB 50 64 78 8C A0) 04(00 03 04 05 06)) 0B(00 01) 1C) F9(00 01 02 03 04 05 06 0A) FA(10 12 14 E0 EA EF) EB(01 02) EC(00 01) EF(00 01 06 07 08 09) D6(01 04 05) E0(00 03 04 05 06) EA(00 01) FB FC FD)mccs_ver(2.2)mswhql(1))";
         var choices = DisplayInputSelection.Choices(MonitorInputCapabilities.FromObservation("monitor", "screen", true, 17, 0, MonitorInputCapabilities.Parse(capabilities)));
         Assert.Equal(new uint[] { 17, 18, 15 }, choices.Select(choice => choice.Code));
-        Assert.All(choices, choice => Assert.Contains("需确认", choice.Label));
-        Assert.Contains("HDMI 1", choices[0].Label);
-        Assert.Contains("HDMI 2", choices[1].Label);
-        Assert.Contains("DisplayPort 1", choices[2].Label);
+        Assert.Equal(new[] { "HDMI 1", "HDMI 2", "DisplayPort 1" }, choices.Select(choice => choice.Label));
+        Assert.All(choices, choice => Assert.DoesNotContain("需确认", choice.Label));
     }
 
     [Fact]
