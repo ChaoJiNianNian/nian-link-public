@@ -251,11 +251,10 @@ public sealed partial class DisplayCandidateTransportTests
         finally { CryptographicOperations.ZeroMemory(token); }
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task VerifiedPrivateInterfaceCarriesAuthenticatedDisplayCandidate()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, userApproved: true);
         await using var env = await Environment.CreateAsync(binding);
         var pending = await env.Candidate.EnqueueAsync(env.Candidate.SessionId, "desktop", "mac-screen", env.Request);
@@ -282,11 +281,10 @@ public sealed partial class DisplayCandidateTransportTests
         Assert.False(Directory.Exists(root));
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task LanDisplayCandidateStillRejectsAfterGrantRevocation()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, userApproved: true);
         await using var env = await Environment.CreateAsync(binding);
         var pending = await env.Candidate.EnqueueAsync(env.Candidate.SessionId, "desktop", "mac-screen", env.Request);
@@ -297,11 +295,10 @@ public sealed partial class DisplayCandidateTransportTests
         Assert.Equal("notAttempted", (await pending.Completion).Status);
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task LanResetAfterAuthenticationBeforeDeliveryRetiresOldCommand()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, userApproved: true);
         await using var env = await Environment.CreateAsync(binding);
         var pending = await env.Candidate.EnqueueAsync(env.Candidate.SessionId, "desktop", "mac-screen", env.Request);

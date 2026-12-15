@@ -9,11 +9,10 @@ namespace MultiPeerTrust.Tests;
 
 public sealed partial class VaultTests
 {
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task ConfirmedOfferCanOnlyBindAnUnchangedDisabledDraftOnce()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -48,7 +47,7 @@ public sealed partial class VaultTests
         await runtime.StopAsync(default);
     }
 
-    [Theory]
+    [NianLink.TestSupport.PrivateLanTheory]
     [InlineData("withdraw")]
     [InlineData("revoke")]
     [InlineData("host-edited")]
@@ -58,8 +57,7 @@ public sealed partial class VaultTests
     [InlineData("stale-layout")]
     public async Task InvalidatedOrIncorrectConfirmationDoesNotChangeDraft(string scenario)
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -107,11 +105,10 @@ public sealed partial class VaultTests
         }
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task RevocationWhileWritingLeavesOnlyAnUnboundDisabledDraft()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());

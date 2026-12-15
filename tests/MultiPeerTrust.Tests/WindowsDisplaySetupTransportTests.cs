@@ -128,11 +128,10 @@ public sealed partial class DisplayCandidateTransportTests
         Assert.False(Directory.Exists(root));
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task WindowsSetupUsesApprovedPrivateLanAndRejectsRevokedGrant()
     {
-        var address = DesktopToolbox.DeskLink.VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = DesktopToolbox.DeskLink.VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = DesktopToolbox.DeskLink.VerifiedLanBinding.VerifyCurrentNetwork(address, userApproved: true);
         await using var env = await Environment.CreateAsync(binding, offerMode: true);
         var setup = await env.OfferCandidate!.BeginWindowsSetupAsync("shared", true);

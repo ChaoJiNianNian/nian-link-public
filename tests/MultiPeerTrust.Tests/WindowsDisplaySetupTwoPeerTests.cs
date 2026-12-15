@@ -10,11 +10,10 @@ namespace MultiPeerTrust.Tests;
 
 public sealed partial class VaultTests
 {
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task TwoPeersHaveIndependentLanOffersTokensAndSharedDirectories()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -74,11 +73,10 @@ public sealed partial class VaultTests
 
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task StopInvalidatesARequestPausedBeforePublicationOnOnePeer()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -118,11 +116,10 @@ public sealed partial class VaultTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => offers["one"].BeginWindowsSetupAsync("screen-one", true));
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task RuntimeStopMustInvalidateBothPeersBeforeWaitingForOneEndpoint()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -154,11 +151,10 @@ public sealed partial class VaultTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => offers["one"].InspectAsync());
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task CanceledStopBeforeRuntimeGateDoesNotInvalidateActiveOffer()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());

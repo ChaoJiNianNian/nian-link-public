@@ -9,13 +9,12 @@ namespace MultiPeerTrust.Tests;
 
 public sealed partial class VaultTests
 {
-    [Theory]
+    [NianLink.TestSupport.PrivateLanTheory]
     [InlineData("same-screen")]
     [InlineData("new-screen")]
     public async Task FreshAuthenticatedConfirmationCanRebindPreviouslyConfirmedPeer(string scenario)
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -48,7 +47,7 @@ public sealed partial class VaultTests
         await peer.StopAsync();
     }
 
-    [Theory]
+    [NianLink.TestSupport.PrivateLanTheory]
     [InlineData("unchanged")]
     [InlineData("peer-input-changed")]
     [InlineData("host-input-changed")]
@@ -57,8 +56,7 @@ public sealed partial class VaultTests
     [InlineData("retain-after-host-change")]
     public async Task UpdatingDisabledDraftCannotKeepInvalidOrReplaceUnconfirmedPeerIdentity(string scenario)
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());

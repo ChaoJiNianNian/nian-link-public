@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="../TestSupport/PortableTestWorkRoot.cs" Link="PortableTestWorkRoot.cs" />
+    <Compile Include="../TestSupport/PrivateLanAttributes.cs" Link="PrivateLanAttributes.cs" />
   </ItemGroup>
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>

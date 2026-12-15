@@ -9,11 +9,10 @@ namespace MultiPeerTrust.Tests;
 
 public sealed partial class VaultTests
 {
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task WindowsSetupSharesExistingLanEndpointAndStopsWithRuntime()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -63,11 +62,10 @@ public sealed partial class VaultTests
         await runtime.StopAsync(default);
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task RuntimeSetupRejectsOfferBoundToAnotherPeerOrVault()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
@@ -80,11 +78,10 @@ public sealed partial class VaultTests
         Assert.Empty(runtime.Devices);
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task RuntimeSetupInvalidatesPendingOfferWhenApprovedInterfaceIsLost()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());

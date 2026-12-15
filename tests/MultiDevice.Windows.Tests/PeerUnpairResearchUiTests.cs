@@ -18,13 +18,13 @@ namespace MultiDevice.Windows.Tests;
 
 public sealed class PeerUnpairResearchUiTests
 {
+#if RESEARCH_HIGH_LEVEL_PAIRING
+    [PrivateLanFact]
+#else
     [Fact]
+#endif
     public void ExplicitUnpairStopsOwnedSessionAndResumesAfterInterruptedArchive()
     {
-#if RESEARCH_HIGH_LEVEL_PAIRING
-        if (VerifiedLanBinding.GetEligibleAddresses().Count == 0)
-            throw Xunit.Sdk.SkipException.ForSkip("隔离高层测试需要可核验的私网物理网卡。");
-#endif
         Exception? failure = null;
         var thread = new Thread(() =>
         {

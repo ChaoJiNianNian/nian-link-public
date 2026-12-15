@@ -939,11 +939,10 @@ public sealed partial class VaultTests
         Assert.Equal("one", await display.Seen.Task.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
-    [Fact]
+    [NianLink.TestSupport.PrivateLanFact]
     public async Task LanCandidateRuntimeRoutesConfirmedRemoteScreenViaBoundTlsEndpoint()
     {
-        var address = VerifiedLanBinding.GetEligibleAddresses().FirstOrDefault();
-        if (address is null) throw Xunit.Sdk.SkipException.ForSkip("需要可核验的私网物理网卡。");
+        var address = VerifiedLanBinding.GetEligibleAddresses().First();
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, true);
         using var folder = new Fixture();
         await using var vault = await MultiDeviceCredentialVault.OpenAsync(folder.Path, new WindowsCredentialProtector());
