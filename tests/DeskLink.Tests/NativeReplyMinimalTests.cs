@@ -93,6 +93,9 @@ public sealed class NativeLateReplyTests
     public async Task OwnerExitDuringStateObserverCannotReturnSwitchSuccess(bool conditional)
     {
         using var folder = new TestFolder();
+        // State observers can run during DisposeAsync. Dispose the session first.
+        using var release = new ManualResetEventSlim();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var (ipcClient, ipcServer) = ControlProtocolTests.Duplex();
         var (nativeClient, nativeServer) = ControlProtocolTests.Duplex();
         var process = new FakeProcess();
@@ -108,8 +111,6 @@ public sealed class NativeLateReplyTests
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new ManualResetEventSlim();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         session.StateChanged += (_, state) =>
         {
             if (state.NativeControlAvailable && state.Revision == 4) ready.TrySetResult();
@@ -146,6 +147,8 @@ public sealed class NativeLateReplyTests
     public async Task OwnerExitDuringStateObserverCannotReturnStaleRead()
     {
         using var folder = new TestFolder();
+        using var release = new ManualResetEventSlim();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var (ipcClient, ipcServer) = ControlProtocolTests.Duplex();
         var (nativeClient, nativeServer) = ControlProtocolTests.Duplex();
         var process = new FakeProcess();
@@ -160,8 +163,6 @@ public sealed class NativeLateReplyTests
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new ManualResetEventSlim();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         session.StateChanged += (_, state) =>
         {
             if (state.NativeControlAvailable && state.Revision == 4) ready.TrySetResult();
@@ -481,13 +482,13 @@ public sealed class NativeLateReplyTests
                 return Task.FromResult(client);
             }
         };
+        using var release=new ManualResetEventSlim();
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var session=new DeskflowSession(ProfileTests.Options(folder.Path) with {UseNativeControl=true},deps);
         var ready1=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ready2=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release=new ManualResetEventSlim();
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         session.StateChanged+=(_,state)=>
         {
             if(state.NativeControlAvailable && Volatile.Read(ref starts)==1)ready1.TrySetResult();
