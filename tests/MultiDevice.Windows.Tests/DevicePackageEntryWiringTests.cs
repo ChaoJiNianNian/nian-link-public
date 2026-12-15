@@ -18,6 +18,32 @@ public sealed class DevicePackageEntryWiringTests
     }
 
     [Fact]
+    public void KeyboardEditorHasDistinctCommandsAndNoSampleTelemetry()
+    {
+        var document = XDocument.Load(Source("MainWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var page = document.Descendants().Single(item => (string?)item.Attribute(x + "Name") == "HostKeyboardCard");
+        foreach (var target in new[] { "Return", "Switch" })
+        {
+            var hint = page.Descendants().Single(item => (string?)item.Attribute(x + "Name") == $"Host{target}HotkeyHint");
+            var row = hint.Ancestors().First(e => e.Name.LocalName == "DockPanel");
+            Assert.Single(row.Descendants(), e => (string?)e.Attribute("Click") == $"Edit{target}Hotkey_Click");
+        }
+        Assert.DoesNotContain(document.Descendants(), e => (string?)e.Attribute("Text") is
+            "12 ms" or "延迟 11 ms" or "1 fps" or "15:18" or "15:21" or "键鼠连接建立，指纹一致");
+    }
+
+    [Theory]
+    [InlineData(false, true, "host", "等待连接")]
+    [InlineData(true, false, "host", "位置待确认")]
+    [InlineData(true, true, null, "位置待确认")]
+    [InlineData(true, true, "local", "本机")]
+    [InlineData(true, true, "host", "主控")]
+    [InlineData(true, true, "third", "其他设备")]
+    public void PeerDistinguishesConfirmedFocusFromUnknown(bool connected, bool ready, string? target, string expected)
+        => Assert.Equal(expected, NianLink.MultiDevice.PeerControlPosition.Describe(connected, ready, target, "local", "host"));
+
+    [Fact]
     public void SuccessfulPairingWaitsForConnectionWithoutPromisingAutomaticSuccess()
     {
         var code = File.ReadAllText(Source("MainWindow.FilelessPairing.cs"));

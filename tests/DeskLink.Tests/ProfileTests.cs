@@ -7,6 +7,7 @@ public sealed class ProfileTests
     [InlineData("alt+control+f12")]
     [InlineData("control+alt+shift+meta+K")]
     [InlineData("control+control+K")]
+    [InlineData("control+meta+super+K")]
     [InlineData("control+R\n")]
     public void RejectInvalidOrConflictingReturnKeyBeforePersisting(string key)
     {
@@ -27,6 +28,20 @@ public sealed class ProfileTests
         Assert.ThrowsAny<IOException>(() => DeskLinkHotkeys.Save(Path.Combine(blocked, "keys.json"), new("control+K")));
         Assert.Same(original, DeskLinkHotkeys.Current);
         Assert.Empty(Directory.GetFiles(folder.Path, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task CustomReturnAndSwitchKeysTargetHostAndFirstConfiguredPeer()
+    {
+        using var folder = new TestFolder();
+        await DeskflowProfile.PrepareAsync(Options(folder.Path) with
+        {
+            ReturnHotkey = "control+F5", SwitchHotkey = "alt+shift+F8", AdditionalRemoteNames = ["PC-Three"]
+        });
+        var profile = await File.ReadAllTextAsync(Path.Combine(folder.Path, "server.conf"));
+        Assert.Contains("keystroke(control+F5) = switchToScreen(Win-PC)", profile);
+        Assert.Contains("keystroke(alt+shift+F8) = switchToScreen(My-Mac)", profile);
+        Assert.DoesNotContain("switchToScreen(PC-Three)", profile);
     }
 
     [Fact]

@@ -104,12 +104,10 @@ public partial class MainWindow
         var paired = peerStore is not null && peerStore.Get() is not null;
         PeerDeviceHostMeta.Text = paired ? "Windows 主控 · 已配对" : "Windows 主控 · 未配对";
         PeerDeviceConnectedText.Text = connected ? "已连接" : "未连接";
-        PeerDeviceConnText.Text = connected ? "局域网 · 24800" : "等待连接";
-        var controlLocal = connected && state?.ActiveComputer is { } active &&
-            string.Equals(active, local, StringComparison.Ordinal);
+        PeerDeviceConnText.Text = connected ? "局域网已连接" : "等待连接";
         PeerDeviceKbText.Text = connected
             ? state?.NativeControlAvailable == true
-                ? controlLocal ? "可用 · 控制权在本机" : "可用 · 控制权在主控"
+                ? "控制位置 · " + PeerPosition(connected)
                 : "暂不可用"
             : "等待连接";
         PeerDeviceScreenText.Text = PeerViewPreview.IsChecked == true ? "允许查看对方画面" : "未开启预览";
@@ -125,19 +123,35 @@ public partial class MainWindow
     }
 
     // ---------- 被控-键鼠 ----------
+    private string PeerPosition(bool connected)
+    {
+        if (PeerControlUnresolved || PeerControlUnconfirmed) return "位置待确认";
+        try
+        {
+            var saved = peerStore?.Get();
+            return PeerControlPosition.Describe(connected,
+                peerKeyboardSnapshot is { NativeControlAvailable: true, PendingPeerFingerprint: null },
+                peerKeyboardSnapshot?.ActiveComputer, saved?.PeerName, saved?.HostName);
+        }
+        catch (InvalidOperationException) { return "位置待确认"; }
+    }
+
     private void RefreshPeerKeyboardCard()
     {
         var state = peerKeyboardSnapshot;
         var connected = peer is not null && state?.ConnectionState == DeskLinkConnectionState.Connected;
-        var local = PeerLocalDisplayName();
-        var host = PeerHostDisplayName();
-        var controlLocal = connected && state?.ActiveComputer is { } active && string.Equals(active, local, StringComparison.Ordinal);
+        var position = PeerPosition(connected);
         PeerKeyboardStatusPill.Text = connected
             ? state?.NativeControlAvailable == true ? "键鼠连接正常" : "键鼠连接中"
             : "键鼠未连接";
-        PeerKeyboardOwnerText.Text = controlLocal ? "控制权在本机" : connected ? "控制权在主控" : "等待连接";
-        PeerKeyboardControlText.Text = controlLocal ? "本机" : "主控";
-        PeerKeyboardControlDetail.Text = connected ? "主控电脑 · " + host : "等待连接主控";
+        PeerKeyboardOwnerText.Text = "控制位置 · " + position;
+        PeerKeyboardControlText.Text = position;
+        PeerKeyboardControlDetail.Text = position switch
+        {
+            "本机" => "本机 · " + PeerLocalDisplayName(),
+            "主控" => "主控电脑 · " + PeerHostDisplayName(),
+            _ => position
+        };
     }
 
     // ---------- 被控-设置与权限 ----------

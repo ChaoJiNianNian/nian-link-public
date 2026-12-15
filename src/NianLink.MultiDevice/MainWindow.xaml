@@ -703,19 +703,7 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Border Style="{StaticResource ProtoPillSolid}">
-            <TextBlock x:Name="HostKeyboardCurrentPill" Style="{StaticResource ProtoPillTextSolid}" Text="当前控制 · 等待"/>
-          </Border>
-          <Border Style="{StaticResource ProtoPill}">
-            <StackPanel Orientation="Horizontal" Margin="9,0,0,0">
-              <Grid Style="{StaticResource ProtoDotBox}"><Ellipse Style="{StaticResource ProtoDotRingGreen}"/><Ellipse Style="{StaticResource ProtoDotCoreGreen}"/></Grid>
-              <TextBlock Style="{StaticResource ProtoPillText}" Text="键鼠延迟 12 ms"/>
-            </StackPanel>
-          </Border>
-          <Border Style="{StaticResource ProtoPill}">
-            <StackPanel Orientation="Horizontal" Margin="9,0,0,0">
-              <Grid Style="{StaticResource ProtoDotBox}"><Ellipse Style="{StaticResource ProtoDotRingGreen}"/><Ellipse Style="{StaticResource ProtoDotCoreGreen}"/></Grid>
-              <TextBlock Style="{StaticResource ProtoPillText}" Text="双向剪贴板已开启"/>
-            </StackPanel>
+            <TextBlock x:Name="HostKeyboardCurrentPill" MaxWidth="320" TextTrimming="CharacterEllipsis" Style="{StaticResource ProtoPillTextSolid}" Text="当前控制 · 等待"/>
           </Border>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -725,30 +713,13 @@
       </Grid>
     </Border>
 
-    <Grid Margin="0,0,0,12">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <Border Style="{StaticResource ProtoCardTight}" Margin="0,0,10,0">
-        <StackPanel>
-          <TextBlock Text="键鼠" Style="{StaticResource ProtoMini}"/>
-          <TextBlock Text="12 ms" FontSize="17" FontWeight="Bold" Foreground="#1E2F45" Margin="0,4,0,4" TextWrapping="NoWrap"/>
-          <TextBlock x:Name="HostKeyboardMetric" Text="控制中 · —" Style="{StaticResource ProtoMini}"/>
-        </StackPanel>
-      </Border>
-      <Border Grid.Column="1" Style="{StaticResource ProtoCardTight}" Margin="0,0,10,0">
-        <StackPanel>
-          <TextBlock Text="画面" Style="{StaticResource ProtoMini}"/>
-          <TextBlock Text="1 fps" FontSize="17" FontWeight="Bold" Foreground="#1E2F45" Margin="0,4,0,4" TextWrapping="NoWrap"/>
-          <TextBlock Text="预览中 · 960×540" Style="{StaticResource ProtoMini}"/>
-        </StackPanel>
-      </Border>
-      <Border Grid.Column="2" Style="{StaticResource ProtoCardTight}" Margin="0">
-        <StackPanel>
-          <TextBlock Text="剪贴板" Style="{StaticResource ProtoMini}"/>
-          <TextBlock Text="双向" FontSize="17" FontWeight="Bold" Foreground="#1E2F45" Margin="0,4,0,4" TextWrapping="NoWrap"/>
-          <TextBlock Text="最近同步 15:18" Style="{StaticResource ProtoMini}"/>
-        </StackPanel>
-      </Border>
-    </Grid>
+    <Border Style="{StaticResource ProtoCardTight}" Margin="0,0,0,12">
+      <WrapPanel VerticalAlignment="Center">
+        <TextBlock x:Name="HostKeyboardMetric" Text="等待连接" Style="{StaticResource ProtoMini}" Margin="0,0,20,0"/>
+        <TextBlock x:Name="HostPreviewMetric" Text="未选择设备" Style="{StaticResource ProtoMini}" Margin="0,0,20,0"/>
+        <TextBlock x:Name="HostClipboardMetric" Text="未选择设备" Style="{StaticResource ProtoMini}"/>
+      </WrapPanel>
+    </Border>
 
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -765,11 +736,11 @@
             </StackPanel>
           </DockPanel>
           <DockPanel LastChildFill="True" Margin="0,6,0,0">
-            <Button DockPanel.Dock="Right" Content="修改" Style="{StaticResource ProtoSmallButton}" MinWidth="56" Click="EditReturnHotkey_Click"/>
+            <Button DockPanel.Dock="Right" Content="修改" Style="{StaticResource ProtoSmallButton}" MinWidth="56" Click="EditSwitchHotkey_Click"/>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="切到当前设备" Style="{StaticResource ProtoMini}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+              <TextBlock Text="切到首台被控" Style="{StaticResource ProtoMini}" VerticalAlignment="Center" Margin="0,0,9,0"/>
               <Border Style="{StaticResource ProtoPill}" Padding="10,0">
-                <TextBlock Text="Ctrl + Alt + F12" Style="{StaticResource ProtoPillText}" FontFamily="Consolas"/>
+                <TextBlock x:Name="HostSwitchHotkeyHint" Text="Ctrl + Alt + F12" Style="{StaticResource ProtoPillText}" FontFamily="Consolas"/>
               </Border>
             </StackPanel>
           </DockPanel>
@@ -787,15 +758,7 @@
               </StackPanel>
             </DockPanel>
           </Border>
-          <DockPanel Margin="0,8,0,0">
-            <TextBlock Style="{StaticResource ProtoTimelineTime}" Text="15:18"/>
-            <TextBlock Style="{StaticResource ProtoTimelineText}" Text="Mac → 主控 同步 1 条文本"/>
-          </DockPanel>
-          <Border Style="{StaticResource ProtoDivider}"/>
-          <DockPanel>
-            <TextBlock Style="{StaticResource ProtoTimelineTime}" Text="14:40"/>
-            <TextBlock Style="{StaticResource ProtoTimelineText}" Text="剪贴板双向同步已开启"/>
-          </DockPanel>
+          <TextBlock Margin="0,8,0,0" Style="{StaticResource ProtoMini}" Text="两端均开启后才会同步。复制敏感信息前请暂停。" TextWrapping="Wrap"/>
         </StackPanel>
       </Border>
     </Grid>
@@ -940,17 +903,8 @@
 
     <Border Style="{StaticResource ProtoCard}" Margin="0,52,0,0">
       <StackPanel>
-        <TextBlock Text="最近传输" Style="{StaticResource ProtoCardTitle}"/>
-        <TextBlock x:Name="HostFilesStatus" Style="{StaticResource ProtoMini}" Text=""/>
-        <DockPanel Margin="0,6,0,0">
-          <TextBlock Style="{StaticResource ProtoTimelineTime}" Text="15:18"/>
-          <TextBlock Style="{StaticResource ProtoTimelineText}" Text="照片.jpg · Mac → 主控 · 157 KB · 校验一致"/>
-        </DockPanel>
-        <Border Style="{StaticResource ProtoDivider}"/>
-        <DockPanel>
-          <TextBlock Style="{StaticResource ProtoTimelineTime}" Text="15:02"/>
-          <TextBlock Style="{StaticResource ProtoTimelineText}" Text="Win2Mac.txt · 主控 → Mac · 28 B · 已完成"/>
-        </DockPanel>
+        <TextBlock Text="文件共享状态" Style="{StaticResource ProtoCardTitle}"/>
+        <TextBlock x:Name="HostFilesStatus" Style="{StaticResource ProtoMini}" Text="尚未设置本次共享或收件目录" TextWrapping="Wrap"/>
       </StackPanel>
     </Border>
 
@@ -1403,9 +1357,8 @@
                             </StackPanel></Border>
                             <Border Grid.Column="2" Style="{StaticResource ProtoCardTight}" Padding="14,12" Margin="0"><StackPanel>
                                 <TextBlock Text="连接详情" Style="{StaticResource ProtoCardTitle}"/>
-                                <DockPanel Margin="0,0,0,6"><TextBlock Text="15:21" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="键鼠切到主控，显示器回到 HDMI 1" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
-                                <Rectangle Height="1" Stroke="#EDF2F9" StrokeThickness="1" StrokeDashArray="3 3" Margin="0,0,0,6"/><DockPanel Margin="0,0,0,6"><TextBlock Text="15:02" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="会话重连成功（20 秒）" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
-                                <Rectangle Height="1" Stroke="#EDF2F9" StrokeThickness="1" StrokeDashArray="3 3" Margin="0,0,0,6"/><DockPanel><TextBlock Text="14:40" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="键鼠连接建立，指纹一致" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
+                                <TextBlock Style="{StaticResource ProtoTimelineText}" Text="{Binding Text, ElementName=PeerDeviceKbText}"/>
+                                <TextBlock Style="{StaticResource ProtoTimelineText}" Margin="0,6,0,0" Text="{Binding Text, ElementName=PeerDeviceScreenText}"/>
                             </StackPanel></Border>
                         </Grid>
 
@@ -1547,9 +1500,8 @@
                         <Border Background="#FFFFFF" BorderBrush="#DCE8F9" BorderThickness="1" CornerRadius="12" Padding="13,11" Margin="0,0,0,13">
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <Border Style="{StaticResource ProtoPillSolid}" Height="26" CornerRadius="13" Margin="0,0,8,0"><TextBlock x:Name="PeerKeyboardStatusPill" Text="键鼠连接正常" Style="{StaticResource ProtoPillTextSolid}"/></Border>
-                                    <Border Style="{StaticResource ProtoPill}" Height="26" CornerRadius="13" Margin="0,0,8,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Ellipse Style="{StaticResource ProtoDot}" Fill="#249B7A"/><TextBlock x:Name="PeerKeyboardOwnerText" Text="控制权在主控" Style="{StaticResource ProtoPillText}"/></StackPanel></Border>
-                                    <TextBlock Text="延迟 11 ms" Style="{StaticResource ProtoMini}" VerticalAlignment="Center"/>
+                                    <Border Style="{StaticResource ProtoPillSolid}" Height="26" CornerRadius="13" Margin="0,0,8,0"><TextBlock x:Name="PeerKeyboardStatusPill" Text="键鼠未连接" Style="{StaticResource ProtoPillTextSolid}"/></Border>
+                                    <Border Style="{StaticResource ProtoPill}" Height="26" CornerRadius="13" Margin="0,0,8,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock x:Name="PeerKeyboardOwnerText" Text="等待连接" Style="{StaticResource ProtoPillText}"/></StackPanel></Border>
                                 </WrapPanel>
                                 <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Button Content="切到本机" Style="{StaticResource ProtoSmallButton}" Click="SwitchPeer_Click" Margin="0,0,8,0"/>
@@ -1562,8 +1514,8 @@
                             <Border Grid.Column="0" Style="{StaticResource ProtoCard}" Padding="17,15" Margin="0"><StackPanel>
                                 <TextBlock Text="键鼠控制" Style="{StaticResource PeerCardTitle}" Margin="0,0,0,9"/>
                                 <DockPanel Margin="0,3,0,6">
-                                    <Border DockPanel.Dock="Right" Style="{StaticResource ProtoPillSolid}" Margin="0" VerticalAlignment="Center"><TextBlock x:Name="PeerKeyboardControlText" Text="主控" Style="{StaticResource ProtoPillTextSolid}"/></Border>
-                                    <StackPanel><TextBlock Text="当前控制位置" Style="{StaticResource PeerRowTitle}"/><TextBlock x:Name="PeerKeyboardControlDetail" Text="主控电脑" Style="{StaticResource ProtoMini}" Margin="0,3,0,0"/></StackPanel>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource ProtoPillSolid}" Margin="0" VerticalAlignment="Center"><TextBlock x:Name="PeerKeyboardControlText" Text="等待连接" Style="{StaticResource ProtoPillTextSolid}"/></Border>
+                                    <StackPanel><TextBlock Text="当前控制位置" Style="{StaticResource PeerRowTitle}"/><TextBlock x:Name="PeerKeyboardControlDetail" Text="等待连接主控" Style="{StaticResource ProtoMini}" Margin="0,3,0,0"/></StackPanel>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource PeerDashedRule}"/>
                                 <DockPanel Margin="0,3,0,6">
@@ -1579,9 +1531,8 @@
                             </StackPanel></Border>
                             <Border Grid.Column="2" Style="{StaticResource ProtoCard}" Padding="17,15" Margin="0"><StackPanel>
                                 <TextBlock Text="连接状态" Style="{StaticResource PeerCardTitle}" Margin="0,0,0,9"/>
-                                <DockPanel Margin="0,0,0,6"><TextBlock Text="15:21" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="键鼠切到主控，显示器回到 HDMI 1" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
-                                <Rectangle Height="1" Stroke="#EDF2F9" StrokeThickness="1" StrokeDashArray="3 3" Margin="0,0,0,6"/><DockPanel Margin="0,0,0,6"><TextBlock Text="15:02" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="会话重连成功（20 秒）" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
-                                <Rectangle Height="1" Stroke="#EDF2F9" StrokeThickness="1" StrokeDashArray="3 3" Margin="0,0,0,6"/><DockPanel><TextBlock Text="14:40" Style="{StaticResource ProtoTimelineTime}"/><TextBlock Text="键鼠连接建立，指纹一致" Style="{StaticResource ProtoTimelineText}"/></DockPanel>
+                                <TextBlock Style="{StaticResource ProtoTimelineText}" Text="{Binding Text, ElementName=PeerKeyboardStatusPill}"/>
+                                <TextBlock Style="{StaticResource ProtoTimelineText}" Margin="0,6,0,0" Text="{Binding Text, ElementName=PeerKeyboardOwnerText}"/>
                             </StackPanel></Border>
                         </Grid>
                         <StackPanel Visibility="Collapsed">

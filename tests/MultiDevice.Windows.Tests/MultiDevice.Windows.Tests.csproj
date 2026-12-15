@@ -20,6 +20,7 @@
     <Compile Include="../../src/NianLink.MultiDevice/DiscoveryUiLifetime.cs" Link="DiscoveryUiLifetime.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/AutoDiscoveryScanGate.cs" Link="AutoDiscoveryScanGate.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/AutoConnectionPolicy.cs" Link="AutoConnectionPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/PeerControlPosition.cs" Link="PeerControlPosition.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/PeerDiscoveryNetworkPolicy.cs" Link="PeerDiscoveryNetworkPolicy.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/AsyncSingleFlight.cs" Link="AsyncSingleFlight.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/PeerDataRetirement.cs" Link="PeerDataRetirement.cs" />

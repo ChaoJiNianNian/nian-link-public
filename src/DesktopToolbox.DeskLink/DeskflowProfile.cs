@@ -61,7 +61,7 @@ public static partial class DeskflowProfile
     {
         if (string.IsNullOrWhiteSpace(combination) || combination.Length > 48 || !HotkeyPattern().IsMatch(combination))
             throw new ArgumentException("快捷键格式无效。", field);
-        var modifiers = combination.Split('+').Take(combination.Split('+').Length - 1).ToArray();
+        var modifiers = combination.Split('+')[..^1].Select(x => x == "super" ? "meta" : x).ToArray();
         if (!modifiers.Contains("control", StringComparer.Ordinal) && !modifiers.Contains("alt", StringComparer.Ordinal))
             throw new ArgumentException("快捷键至少需要 Ctrl 或 Alt。", field);
         if (modifiers.Distinct(StringComparer.Ordinal).Count() != modifiers.Length)

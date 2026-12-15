@@ -30,22 +30,26 @@ public partial class MainWindow
             hint.Text = DeskLinkHotkeys.Current.ReturnLabel;
         if (FindName("ActiveReturnHotkey") is TextBlock active)
             active.Text = DeskLinkHotkeys.Current.ReturnLabel;
+        if (FindName("HostSwitchHotkeyHint") is TextBlock target)
+            target.Text = DeskLinkHotkeys.Current.SwitchLabel;
     }
 
-    private void EditReturnHotkey_Click(object sender, RoutedEventArgs e) => EditHotkey_Click();
+    private void EditReturnHotkey_Click(object sender, RoutedEventArgs e) => EditHotkey(true);
+    private void EditSwitchHotkey_Click(object sender, RoutedEventArgs e) => EditHotkey(false);
 
-    private async void EditHotkey_Click()
+    private async void EditHotkey(bool returnToHost)
     {
         if (busy) return;
-        var dialog = new HotkeyCaptureWindow(this) { Owner = this };
+        var dialog = new HotkeyCaptureWindow(this, returnToHost);
         if (dialog.ShowDialog() != true || dialog.Combination is not { Length: > 0 } combination) return;
-        var settings = DeskLinkHotkeys.Current with { ReturnCombination = combination };
+        var settings = returnToHost ? DeskLinkHotkeys.Current with { ReturnCombination = combination }
+            : DeskLinkHotkeys.Current with { SwitchCombination = combination };
         if (settings == DeskLinkHotkeys.Current) return;
         await WorkAsync(async () =>
         {
             var running = host is not null && host.Devices.Count > 0;
             if (running && MessageBox.Show(this, "修改快捷键需要重启共享，正在传输的文件和预览会中断。继续吗？",
-                "修改归还键", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+                dialog.Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
             var previous = DeskLinkHotkeys.Current;
             DeskLinkHotkeys.Save(hotkeySettingsPath, settings);
             if (running)
@@ -59,19 +63,21 @@ public partial class MainWindow
             var state = await host!.GetKeyboardStateAsync(System.Threading.CancellationToken.None);
             if (state.ProcessState != DeskLinkProcessState.Running)
                 throw new InvalidOperationException("快捷键已保存，共享尚未启动，请检查连接。");
-            Feedback.Text = "共享已启动，归还键为 " + settings.ReturnLabel;
+            Feedback.Text = "共享已启动，归还键为 " + settings.ReturnLabel + "，切换键为 " + settings.SwitchLabel;
         });
     }
 
     private sealed class HotkeyCaptureWindow : Window
     {
         private readonly TextBlock hint;
+        private readonly bool returnToHost;
         internal string? Combination { get; private set; }
 
-        internal HotkeyCaptureWindow(Window owner)
+        internal HotkeyCaptureWindow(Window owner, bool returnToHost)
         {
             Owner = owner;
-            Title = "设置切换快捷键";
+            this.returnToHost = returnToHost;
+            Title = returnToHost ? "设置归还主控快捷键" : "设置切到首台被控快捷键";
             Width = 440;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -97,14 +103,15 @@ public partial class MainWindow
             var panel = new StackPanel();
             panel.Children.Add(new TextBlock
             {
-                Text = "设置切换快捷键",
+                Text = Title,
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Color.FromRgb(31, 45, 61))
             });
             panel.Children.Add(new TextBlock
             {
-                Text = "键鼠在其他电脑上时，按这个组合键切回主控。",
+                Text = returnToHost ? "键鼠在其他电脑上时，按这个组合键切回主控。"
+                    : "目标是本次共享配置中的第一台被控。切到其他电脑请在设备总览中选择。",
                 FontSize = 12.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(101, 118, 139)),
                 Margin = new Thickness(0, 6, 0, 16),
@@ -171,7 +178,9 @@ public partial class MainWindow
                 return;
             }
             var chosen = string.Join("+", modifiers) + "+" + token;
-            try { DeskflowProfile.ValidateHotkeys(chosen, DeskLinkHotkeys.Current.SwitchCombination); }
+            var current = DeskLinkHotkeys.Current;
+            try { DeskflowProfile.ValidateHotkeys(returnToHost ? chosen : current.ReturnCombination,
+                returnToHost ? current.SwitchCombination : chosen); }
             catch (ArgumentException error) { hint.Text = error.Message.Split('(')[0].Trim(); return; }
             Combination = chosen;
             DialogResult = true;

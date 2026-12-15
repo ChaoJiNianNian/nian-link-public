@@ -34,15 +34,19 @@ public partial class MainWindow
     {
         var selected = HostDevices.SelectedItem as TrustedDeviceIdentity;
         var current = host;
-        if (selected is null || current is null) { HostClipboard.IsEnabled = false; HostClipboard.IsChecked = false; return; }
+        if (selected is null || current is null) { HostClipboard.IsEnabled = false; HostClipboard.IsChecked = false; RefreshKeyboardPage(); return; }
         try
         {
             var state = await current.GetClipboardStateAsync(selected.Name, CancellationToken.None);
             if (!ReferenceEquals(current, host) || !ReferenceEquals(selected, HostDevices.SelectedItem)) return;
             HostClipboard.IsEnabled = true; HostClipboard.IsChecked = state.LocalEnabled;
         }
-        catch (ArgumentException) { HostClipboard.IsEnabled = false; HostClipboard.IsChecked = false; }
-        catch (ObjectDisposedException) { HostClipboard.IsEnabled = false; HostClipboard.IsChecked = false; }
+        catch (Exception error) when (error is ArgumentException or ObjectDisposedException)
+        {
+            if (!ReferenceEquals(current, host) || !ReferenceEquals(selected, HostDevices.SelectedItem)) return;
+            HostClipboard.IsEnabled = false; HostClipboard.IsChecked = false;
+        }
+        RefreshKeyboardPage();
     }
 
     private async void HostClipboard_Click(object sender, RoutedEventArgs e)

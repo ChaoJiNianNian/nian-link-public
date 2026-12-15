@@ -942,6 +942,7 @@ public partial class MainWindow : Window
         RefreshDeviceControls();
         hostEngineProcessId = state.ProcessId;
         SyncDeviceSelectionWithControl(state);
+        RefreshKeyboardPage();
     }
 
     private async void CloseAsync(object? sender, CancelEventArgs e)

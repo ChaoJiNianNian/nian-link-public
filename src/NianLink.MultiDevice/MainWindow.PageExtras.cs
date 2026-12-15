@@ -141,10 +141,22 @@ public partial class MainWindow
         var active = state?.ActiveComputer;
         var activeLabel = active is { Length: > 0 } ? DeviceLabelConverter.Normalize(DisplayDeviceName(active)) : "等待";
         if (HostKeyboardCurrentPill is not null) HostKeyboardCurrentPill.Text = "当前控制 · " + activeLabel;
-        if (HostKeyboardMetric is not null)
-            HostKeyboardMetric.Text = state is { ProcessState: DeskLinkProcessState.Running, NativeControlAvailable: true }
-                ? "控制中 · " + activeLabel
-                : state is null ? "未连接" : "连接状态更新中";
+        HostKeyboardMetric.Text = state switch
+        {
+            { ProcessState: DeskLinkProcessState.Running, NativeControlAvailable: true } => "键鼠服务可用",
+            { ProcessState: DeskLinkProcessState.Faulted } => "键鼠服务异常",
+            { ProcessState: DeskLinkProcessState.Stopping } => "正在停止共享",
+            { ProcessState: DeskLinkProcessState.Stopped } or null => "键鼠未连接",
+            _ => "正在准备键鼠"
+        };
+        if (HostDevices.SelectedItem is not TrustedDeviceIdentity device)
+        {
+            HostPreviewMetric.Text = "未选择设备";
+            HostClipboardMetric.Text = "";
+            return;
+        }
+        HostPreviewMetric.Text = hostPreviewShares.Contains(device.Name) ? "本机允许共享画面" : "本机未开启画面共享";
+        HostClipboardMetric.Text = HostClipboard.IsChecked == true ? "本机允许同步文字" : "本机未开启文字同步";
     }
 
     // ================= 主控-显示器页 =================
