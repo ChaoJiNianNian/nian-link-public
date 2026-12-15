@@ -23,6 +23,8 @@ internal static class AutoConnectionPolicy
     }
     internal static bool CanPrepareHost(bool isHost, int networkCount) => isHost && networkCount == 1;
     internal static bool CanStartHost(int trustedCount, bool settled) => trustedCount > 0 && settled;
+    internal static bool MayConnectSaved(AutomaticPackageRole role, bool peerMode, bool foreground, bool unresolved) =>
+        peerMode && !unresolved && (foreground || role == AutomaticPackageRole.Peer);
     internal static bool IsTransientNetworkFailure(Exception error) => error is SocketException socket && socket.SocketErrorCode is
         SocketError.NetworkDown or SocketError.NetworkUnreachable or SocketError.HostUnreachable or SocketError.ConnectionRefused or SocketError.TimedOut;
 }

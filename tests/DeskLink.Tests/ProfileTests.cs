@@ -2,6 +2,33 @@ namespace DeskLink.Tests;
 using DesktopToolbox.DeskLink;
 public sealed class ProfileTests
 {
+    [Theory]
+    [InlineData("control+alt+F12")]
+    [InlineData("alt+control+f12")]
+    [InlineData("control+alt+shift+meta+K")]
+    [InlineData("control+control+K")]
+    [InlineData("control+R\n")]
+    public void RejectInvalidOrConflictingReturnKeyBeforePersisting(string key)
+    {
+        using var folder = new TestFolder();
+        var file = Path.Combine(folder.Path, "keys.json");
+        File.WriteAllText(file, "original");
+        Assert.Throws<ArgumentException>(() => DeskLinkHotkeys.Save(file, new(key)));
+        Assert.Equal("original", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void FailedSaveDoesNotChangeTheRunningShortcut()
+    {
+        using var folder = new TestFolder();
+        var original = DeskLinkHotkeys.Current;
+        var blocked = Path.Combine(folder.Path, "file");
+        File.WriteAllText(blocked, "not a directory");
+        Assert.ThrowsAny<IOException>(() => DeskLinkHotkeys.Save(Path.Combine(blocked, "keys.json"), new("control+K")));
+        Assert.Same(original, DeskLinkHotkeys.Current);
+        Assert.Empty(Directory.GetFiles(folder.Path, "*.tmp"));
+    }
+
     [Fact]
     public async Task ServerProfileListsFourDistinctRemoteComputersWithoutChangingLegacyHotkeys()
     {

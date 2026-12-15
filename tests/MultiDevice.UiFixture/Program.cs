@@ -110,11 +110,13 @@ internal static class Program
                     if (notice.Visibility != Visibility.Visible || !notice.Text.Contains("正在停止")) throw new InvalidOperationException("busy window lost stopping notice");
                     statusField.SetValue(runtime, (int)DesktopToolbox.DeskLink.HostNetworkLossStatus.AwaitingNetworkApproval);
                     await ((Task)refresh.Invoke(candidate, null)!).WaitAsync(TimeSpan.FromSeconds(3));
-                    if (!notice.Text.Contains("关闭并重新打开测试版") || !notice.Text.Contains("确认网络")) throw new InvalidOperationException("reapproval instructions do not match actual flow");
+                    var resume = (System.Windows.Controls.Button)candidate.FindName("ResumeHostButton");
+                    if (!notice.Text.Contains("确认网络") || resume.Visibility != Visibility.Visible ||
+                        !Equals(resume.Content, "确认网络并恢复")) throw new InvalidOperationException("reapproval instructions do not match actual flow");
                     statusField.SetValue(runtime, (int)DesktopToolbox.DeskLink.HostNetworkLossStatus.CleanupUnconfirmed);
                     typeof(MainWindow).GetField("statusRefreshing", flags)!.SetValue(candidate, true);
                     await ((Task)refresh.Invoke(candidate, null)!).WaitAsync(TimeSpan.FromSeconds(3));
-                    if (!notice.Text.Contains("未确认")) throw new InvalidOperationException("refreshing window lost unconfirmed notice");
+                    if (!notice.Text.Contains("未确认") || resume.Visibility != Visibility.Collapsed) throw new InvalidOperationException("refreshing window lost unconfirmed notice or permitted an unsafe restart");
                     File.WriteAllText(args[0], "network notice persists while busy and status refresh is in progress");
                 }
                 catch (Exception error) { File.WriteAllText(args[0], error.ToString()); Environment.ExitCode = 1; }
@@ -142,6 +144,8 @@ internal static class Program
                 try
                 {
                     var notice = candidate.FindName("HostNetworkNotice") as System.Windows.Controls.TextBlock ?? throw new InvalidOperationException("persistent network notice missing");
+                    var panel = (System.Windows.Controls.Border)candidate.FindName("NetworkRecoveryPanel");
+                    var resume = (System.Windows.Controls.Button)candidate.FindName("ResumeHostButton");
                     var present = typeof(MainWindow).GetMethod("PresentHostNetworkStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                         ?? throw new InvalidOperationException("network presenter missing");
                     foreach (var item in new[]
@@ -152,12 +156,15 @@ internal static class Program
                     })
                     {
                         present.Invoke(candidate, new object[] { item.Item1 });
-                        if (notice.Visibility != Visibility.Visible || !notice.Text.Contains(item.Item2, StringComparison.Ordinal))
+                        var allowResume = item.Item1 == DesktopToolbox.DeskLink.HostNetworkLossStatus.AwaitingNetworkApproval;
+                        if (panel.Visibility != Visibility.Visible || (resume.Visibility == Visibility.Visible) != allowResume ||
+                            notice.Visibility != Visibility.Visible || !notice.Text.Contains(item.Item2, StringComparison.Ordinal))
                             throw new InvalidOperationException("network notice is incorrect for " + item.Item1);
                         if (notice.Text.Contains("已安全归还", StringComparison.Ordinal)) throw new InvalidOperationException("unconfirmed return reported as safe");
                     }
                     present.Invoke(candidate, new object[] { DesktopToolbox.DeskLink.HostNetworkLossStatus.None });
-                    if (notice.Visibility != Visibility.Collapsed) throw new InvalidOperationException("notice did not clear for absent status");
+                    if (notice.Visibility != Visibility.Collapsed || panel.Visibility != Visibility.Collapsed ||
+                        resume.Visibility != Visibility.Collapsed) throw new InvalidOperationException("notice did not clear for absent status");
                     File.WriteAllText(args[0], "network loss states displayed without claiming confirmed return"); Environment.Exit(0);
                 }
                 catch (Exception error) { File.WriteAllText(args[0], error.ToString()); Environment.Exit(1); }

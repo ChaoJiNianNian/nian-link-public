@@ -1,6 +1,6 @@
 # 年年互联 / Nian Link
 
-> 一套键鼠，两台电脑。Windows / macOS 局域网多设备协同：共享键鼠、预览画面、互传文件。
+> 一套键鼠，多台电脑。Windows / macOS 局域网多设备协同：共享键鼠、预览画面、互传文件。
 
 [English](README.en.md) · [安装与使用](docs/USER-GUIDE.md) · [构建说明](docs/BUILDING.md) · [参与贡献](CONTRIBUTING.md) · [第三方组件](THIRD-PARTY-NOTICES.md)
 
@@ -9,6 +9,8 @@
 ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 
 **开发中 / 内测：多设备候选版本 0.3.2。** 不提供正式安装包，不承诺稳定、自动重连或无人值守访问。当前安装包未签名，Mac 端未公证；第三方许可和对应源码审查尚未完成。
+
+**main 分支更新**　Windows 主控新增「只收回键鼠」和断网后的「确认网络并恢复」，修正共用显示器的重复切换路径和快捷键冲突。上述改动尚未包含在 v0.3.2 下载包中。详见[操作说明](docs/USER-GUIDE.md)及[验证记录](docs/稳定性改进计划.md)。
 
 ## 能做什么
 

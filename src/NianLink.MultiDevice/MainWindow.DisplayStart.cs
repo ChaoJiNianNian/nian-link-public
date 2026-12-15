@@ -12,7 +12,7 @@ using DesktopToolbox.Windows.DeskSwitch;
 namespace NianLink.MultiDevice;
 
 // DEPRECATED（多设备）：本文件的「共屏测试」只支持主机+单台设备（inputs.Length != 2 直接拒绝）。
-// 多设备场景的自动切屏由 MainWindow.DisplayAutoSwitch.cs 按「键鼠控制权变化」统一处理。
+// 多设备只由已确认的 HostAnchor 处理切源，窗口不直接写显示器。
 public partial class MainWindow
 {
     private Button candidateDisplayStart = null!;
@@ -20,8 +20,7 @@ public partial class MainWindow
 
     private void InitializeCandidateDisplayStart(StackPanel panel)
     {
-        // 旧两节点共屏测试入口已废弃：多设备场景由 MainWindow.DisplayAutoSwitch.cs 的
-        // 「键鼠控制权变化 → 主控直接切源」接管，保留控件但隐藏，避免两套流程互相矛盾。
+        // 保留旧测试控件供隔离夹具使用。
         candidateDisplayStart = new Button { Content = "确认当前画面并开始共屏测试", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
         candidateDisplayStart.Click += async (_, _) =>
         {

@@ -25,8 +25,7 @@ public static partial class DeskflowProfile
     public static void Validate(DeskflowSessionOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ValidateHotkey(options.ReturnHotkey, nameof(options.ReturnHotkey));
-        ValidateHotkey(options.SwitchHotkey, nameof(options.SwitchHotkey));
+        ValidateHotkeys(options.ReturnHotkey, options.SwitchHotkey);
         ValidateName(options.LocalName); ValidateName(options.RemoteName);
         if (options.AdditionalRemoteNames is null || options.AdditionalRemoteNames.Count > 3)
             throw new ArgumentException("A server can have at most four remote computers.");
@@ -47,7 +46,16 @@ public static partial class DeskflowProfile
         foreach (var pair in options.AdvancedSettings ?? new Dictionary<string, string>())
             if (!AdvancedKeys.Contains(pair.Key) || pair.Value.Length > 1024 || pair.Value.Any(char.IsControl)) throw new ArgumentException("Unsupported or unsafe advanced setting: " + pair.Key);
     }
-    [GeneratedRegex("^((control|shift|alt|meta|super)\\+){1,3}[A-Za-z0-9]+$", RegexOptions.CultureInvariant)]
+    public static void ValidateHotkeys(string returnKey, string switchKey)
+    {
+        ValidateHotkey(returnKey, nameof(returnKey));
+        ValidateHotkey(switchKey, nameof(switchKey));
+        static string Normalize(string value) => string.Join("+", value.ToLowerInvariant().Split('+')
+            .Select(x => x == "super" ? "meta" : x).Order(StringComparer.Ordinal));
+        if (Normalize(returnKey) == Normalize(switchKey))
+            throw new ArgumentException("归还键与切换键冲突，请换一个组合键。");
+    }
+    [GeneratedRegex("^((control|shift|alt|meta|super)\\+){1,3}[A-Za-z0-9]+\\z", RegexOptions.CultureInvariant)]
     private static partial Regex HotkeyPattern();
     private static void ValidateHotkey(string combination, string field)
     {

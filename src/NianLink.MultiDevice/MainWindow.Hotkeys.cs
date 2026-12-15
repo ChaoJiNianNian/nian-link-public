@@ -28,37 +28,39 @@ public partial class MainWindow
     {
         if (FindName("HostReturnHotkeyHint") is TextBlock hint)
             hint.Text = DeskLinkHotkeys.Current.ReturnLabel;
+        if (FindName("ActiveReturnHotkey") is TextBlock active)
+            active.Text = DeskLinkHotkeys.Current.ReturnLabel;
     }
 
     private void EditReturnHotkey_Click(object sender, RoutedEventArgs e) => EditHotkey_Click();
 
-    private void EditHotkey_Click()
+    private async void EditHotkey_Click()
     {
+        if (busy) return;
         var dialog = new HotkeyCaptureWindow(this) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.Combination is not { Length: > 0 } combination) return;
         var settings = DeskLinkHotkeys.Current with { ReturnCombination = combination };
-        DeskLinkHotkeys.Save(hotkeySettingsPath, settings);
-        RefreshHotkeyHint();
-        if (host is null) { Feedback.Text = "快捷键已保存，启动共享后生效。"; return; }
-        Feedback.Text = "快捷键已保存，正在重启共享以生效…";
-        _ = RestartHostForHotkeyAsync();
-    }
-
-    private async System.Threading.Tasks.Task RestartHostForHotkeyAsync()
-    {
-        try
+        if (settings == DeskLinkHotkeys.Current) return;
+        await WorkAsync(async () =>
         {
-            await WorkAsync(async () =>
+            var running = host is not null && host.Devices.Count > 0;
+            if (running && MessageBox.Show(this, "修改快捷键需要重启共享，正在传输的文件和预览会中断。继续吗？",
+                "修改归还键", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            var previous = DeskLinkHotkeys.Current;
+            DeskLinkHotkeys.Save(hotkeySettingsPath, settings);
+            if (running)
             {
-                await StopHostCoreAsync();
-                await StartHostCoreAsync();
-            });
-            Feedback.Text = "快捷键已生效：" + DeskLinkHotkeys.Current.ReturnLabel + "（切回主控）";
-        }
-        catch (Exception error)
-        {
-            Feedback.Text = "快捷键已保存，但重启共享失败，请手动停止后再启动共享：" + error.Message;
-        }
+                try { await StopHostCoreAsync(); }
+                catch { DeskLinkHotkeys.Save(hotkeySettingsPath, previous); throw; }
+            }
+            RefreshHotkeyHint();
+            if (!running) { Feedback.Text = "快捷键已保存，下次启动共享后生效。"; return; }
+            await StartHostCoreAsync();
+            var state = await host!.GetKeyboardStateAsync(System.Threading.CancellationToken.None);
+            if (state.ProcessState != DeskLinkProcessState.Running)
+                throw new InvalidOperationException("快捷键已保存，共享尚未启动，请检查连接。");
+            Feedback.Text = "共享已启动，归还键为 " + settings.ReturnLabel;
+        });
     }
 
     private sealed class HotkeyCaptureWindow : Window
@@ -168,7 +170,10 @@ public partial class MainWindow
                 hint.Text = "请同时按住 Ctrl 或 Alt，再按其他键";
                 return;
             }
-            Combination = string.Join("+", modifiers) + "+" + token;
+            var chosen = string.Join("+", modifiers) + "+" + token;
+            try { DeskflowProfile.ValidateHotkeys(chosen, DeskLinkHotkeys.Current.SwitchCombination); }
+            catch (ArgumentException error) { hint.Text = error.Message.Split('(')[0].Trim(); return; }
+            Combination = chosen;
             DialogResult = true;
         }
 

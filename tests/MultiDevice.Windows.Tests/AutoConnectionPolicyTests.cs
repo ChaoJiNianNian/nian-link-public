@@ -5,6 +5,15 @@ namespace MultiDevice.Windows.Tests;
 
 public sealed class AutoConnectionPolicyTests
 {
+    [Fact]
+    public void OnlyPackagedPeerMayRetryInBackgroundWithoutAnUnresolvedHandoff()
+    {
+        Assert.True(AutoConnectionPolicy.MayConnectSaved(AutomaticPackageRole.Peer, true, false, false));
+        Assert.False(AutoConnectionPolicy.MayConnectSaved(AutomaticPackageRole.Peer, true, false, true));
+        Assert.False(AutoConnectionPolicy.MayConnectSaved(AutomaticPackageRole.Host, false, true, false));
+        Assert.False(AutoConnectionPolicy.MayConnectSaved(AutomaticPackageRole.Unknown, true, false, false));
+    }
+
     private static readonly string Digest = new('A', 64);
 
     [Fact]

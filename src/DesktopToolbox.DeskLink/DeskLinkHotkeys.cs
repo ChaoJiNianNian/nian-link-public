@@ -39,23 +39,30 @@ public static class DeskLinkHotkeys
             if (File.Exists(path))
             {
                 var loaded = JsonSerializer.Deserialize<DeskLinkHotkeySettings>(File.ReadAllText(path));
-                if (loaded is not null && !string.IsNullOrWhiteSpace(loaded.ReturnCombination) && !string.IsNullOrWhiteSpace(loaded.SwitchCombination))
+                if (loaded is not null)
+                {
+                    DeskflowProfile.ValidateHotkeys(loaded.ReturnCombination, loaded.SwitchCombination);
                     Current = loaded;
+                    return loaded;
+                }
             }
         }
-        catch (Exception) { }
-        return Current;
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
+        return Current = DeskLinkHotkeySettings.Default;
     }
 
     public static void Save(string path, DeskLinkHotkeySettings settings)
     {
-        Current = settings;
+        DeskflowProfile.ValidateHotkeys(settings.ReturnCombination, settings.SwitchCombination);
+        var file = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.WriteAllText(path, JsonSerializer.Serialize(settings));
+            File.WriteAllText(temp, JsonSerializer.Serialize(settings));
+            File.Move(temp, file, overwrite: true);
+            Current = settings;
         }
-        catch (Exception) { }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

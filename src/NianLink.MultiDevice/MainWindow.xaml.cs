@@ -140,6 +140,7 @@ public partial class MainWindow : Window
         });
         timer.Tick += async (_, _) => { PresentHostNetworkStatus(host?.NetworkLossStatus ?? HostNetworkLossStatus.None); RefreshDiscoveryUi(); await RefreshStatusAsync(); };
         timer.Start();
+        InitializeFocusUpdates();
         Closing += CloseAsync;
         // 原型没有底部反馈条：把 Feedback 文案以短暂 toast 呈现，不占页面布局。
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(System.Windows.Controls.TextBlock.TextProperty, typeof(System.Windows.Controls.TextBlock))
@@ -211,11 +212,17 @@ public partial class MainWindow : Window
 
     private async Task PrepareHostCoreAsync()
     {
-        if (host is not null) throw new InvalidOperationException("主控已准备；需要更换网络时请退出测试版后重新打开。");
+        if (host is not null) throw new InvalidOperationException("主控已准备；需要更换网络时请退出后重新打开。");
         var name = HostName.Text.Trim();
         DeskflowProfile.ValidateName(name);
         if (HostAddress.SelectedItem is not IPAddress address) throw new InvalidOperationException("请先选择活动局域网。");
         var binding = VerifiedLanBinding.VerifyCurrentNetwork(address, userApproved: true);
+        await OpenHostAsync(name, binding);
+    }
+
+    private async Task OpenHostAsync(string name, VerifiedLanBinding binding)
+    {
+        var address = binding.Address;
         var newVault = await MultiDeviceCredentialVault.OpenAsync(Path.Combine(root, "host", "trust"), new WindowsCredentialProtector());
         MultiPeerRuntime? newHost = null;
         MultiPeerSettingsStore? newSettings = null;
@@ -234,20 +241,21 @@ public partial class MainWindow : Window
                 binding, ControlPort, DataPort, engine, MultiPeerKeyboardSession.ExperimentalEngineSha256, newSettings);
 #endif
             var fingerprint = await newHost.PrepareControlIdentityAsync(CancellationToken.None);
+            HostIdentity.Text = "主控控制通道指纹：\n" + fingerprint;
             var newPairing = new MultiPeerPairingCoordinator(newVault, name, address.ToString(), ControlPort, DataPort, KeyboardPort, fingerprint);
+            var newChanges = new MultiPeerTrustChangeCoordinator(newVault, newHost);
             vault = newVault; host = newHost; pairing = newPairing; hostSettings = newSettings; discoveryHostBinding = binding;
 #if DISPLAY_LINK_CANDIDATE
             hostDisplaySetupRegistry = setupRegistry;
 #endif
-            changes = new MultiPeerTrustChangeCoordinator(vault, host);
-            HostName.IsReadOnly = true; HostAddress.IsEnabled = false;
-            HostIdentity.Text = "主控控制通道指纹：\n" + fingerprint;
-            RefreshDevices();
-            var hasDevices = HostDevices.Items.Count > 0;
-            Feedback.Text = hasDevices ? "主控已准备。选择设备并启动共享。" : "主控已准备。导入另一台电脑的身份卡。";
-            ShowSettingsPage(hasDevices ? "HostDevicesCard" : "HostPairingCard");
+            changes = newChanges;
         }
         catch { if (newHost is not null) await newHost.DisposeAsync(); if (newSettings is not null) await newSettings.DisposeAsync(); await newVault.DisposeAsync(); throw; }
+        HostName.IsReadOnly = true; HostAddress.IsEnabled = false;
+        RefreshDevices();
+        var hasDevices = HostDevices.Items.Count > 0;
+        Feedback.Text = hasDevices ? "主控已准备。选择设备并启动共享。" : "主控已准备。导入另一台电脑的身份卡。";
+        ShowSettingsPage(hasDevices ? "HostDevicesCard" : "HostPairingCard");
     }
 
     private async void ImportOffer_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -427,14 +435,16 @@ public partial class MainWindow : Window
               RefreshHostAnchorStatus();
               if (hostAnchorRecoveryPanel.Visibility == Visibility.Visible) ShowSettingsPage("HostDevicesCard");
               Feedback.Text = "停止共享未完成，请检查画面后重试。";
-              return;
+              throw;
           }
       }
 #endif
 #if DISPLAY_LINK_CANDIDATE
       InvalidateHostDisplaySetup();
       hostDisplaySetupRegistry?.Clear();
-      await hostDisplaySetupRetirement.RetryStopAsync();
+      hostAnchorRuntime = null; hostAnchorPeers = []; hostAnchorUiCurrent = null; hostAnchorErrorDisplayed = false;
+      if (!await hostDisplaySetupRetirement.RetryStopAsync())
+          throw new InvalidOperationException("显示器核对尚未结束，请重试停止共享。");
 #endif
       await CloseHostMiniAsync(); await CancelTransferAsync(); await StopHostPreviewAsync();
 #if !DISPLAY_LINK_CANDIDATE
@@ -800,12 +810,14 @@ public partial class MainWindow : Window
         var message = status switch
         {
             HostNetworkLossStatus.Stopping => "主控局域网已中断，正在停止共享，请稍候。",
-            HostNetworkLossStatus.AwaitingNetworkApproval => "主控局域网已中断，共享已停止。请关闭并重新打开测试版，再确认网络并准备主控。",
+            HostNetworkLossStatus.AwaitingNetworkApproval => $"共享已停止。请确认网络 {discoveryHostBinding?.Address} 仍可信，再恢复共享。",
             HostNetworkLossStatus.CleanupUnconfirmed => "共享停止或键鼠归还未确认。请检查设备、重试停止，再重新打开测试版。",
             _ => null
         };
         HostNetworkNotice.Text = message ?? string.Empty;
         HostNetworkNotice.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+        NetworkRecoveryPanel.Visibility = HostNetworkNotice.Visibility;
+        ResumeHostButton.Visibility = status == HostNetworkLossStatus.AwaitingNetworkApproval ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private string? versionNoticeKey;
@@ -842,8 +854,12 @@ public partial class MainWindow : Window
         {
             if (host is not null && host.NetworkLossStatus != HostNetworkLossStatus.Stopping)
             {
-                var state = await host.GetKeyboardStateAsync(CancellationToken.None);
+                var owner = host;
+                var generation = owner.FocusGeneration;
+                var state = await owner.GetKeyboardStateAsync(CancellationToken.None);
+                if (busy || !ReferenceEquals(owner, host) || generation != owner.FocusGeneration) return;
                 ApplyHostKeyboardState(state);
+                observedFocus = generation;
                 if (host.Devices.Count > 0) await PollTargetReturnAsync();
                 await PollHostClipboardAsync(state);
                 await PollHostPreviewAsync();
@@ -926,9 +942,6 @@ public partial class MainWindow : Window
         RefreshDeviceControls();
         hostEngineProcessId = state.ProcessId;
         SyncDeviceSelectionWithControl(state);
-#if DISPLAY_LINK_CANDIDATE
-        _ = FollowKeyboardControlAsync(state);
-#endif
     }
 
     private async void CloseAsync(object? sender, CancelEventArgs e)

@@ -503,26 +503,33 @@
 </StackPanel></Border>
 
 <Border x:Name="HostDevicesCard" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,0,12"><StackPanel>
-<TextBlock Text="设备总览" Style="{StaticResource ProtoPageTitle}"/>
+<DockPanel>
+  <Button DockPanel.Dock="Right" Content="获取设备包" Style="{StaticResource ProtoSmallButton}" Tag="HostConnectionCard" Click="NavigateSettings_Click"/>
+  <TextBlock Text="设备总览" Style="{StaticResource ProtoPageTitle}"/>
+</DockPanel>
 <TextBlock Text="总览 / 设备与连接" Style="{StaticResource ProtoCrumb}" Margin="0,3,0,8"/>
 
 <!-- 全局状态条 -->
 <Border Background="#FFFFFF" BorderBrush="#DCE8F9" BorderThickness="1" CornerRadius="12" Padding="13,10" Margin="0,0,0,13">
-  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <WrapPanel x:Name="HostStatusPills" Grid.Column="0" VerticalAlignment="Center"/>
-    <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+  <StackPanel>
+    <WrapPanel x:Name="HostStatusPills" VerticalAlignment="Center" Margin="0,0,0,8"/>
+    <WrapPanel VerticalAlignment="Center">
       <TextBlock Text="当前控制" Style="{StaticResource ProtoMini}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-      <TextBlock x:Name="HostStatusCurrent" Text="等待" FontSize="11.8" FontWeight="SemiBold" Foreground="#1E2F45" VerticalAlignment="Center" Margin="0,0,9,0"/>
-      <Border Style="{StaticResource ProtoPill}" Padding="8,0" Margin="0,0,5,0"><TextBlock Text="Ctrl" FontFamily="Consolas" FontSize="10.5" Foreground="#41587A" VerticalAlignment="Center"/></Border>
-      <Border Style="{StaticResource ProtoPill}" Padding="8,0" Margin="0,0,5,0"><TextBlock Text="Alt" FontFamily="Consolas" FontSize="10.5" Foreground="#41587A" VerticalAlignment="Center"/></Border>
-      <Border Style="{StaticResource ProtoPill}" Padding="8,0" Margin="0,0,9,0"><TextBlock Text="F11" FontFamily="Consolas" FontSize="10.5" Foreground="#41587A" VerticalAlignment="Center"/></Border>
+      <TextBlock x:Name="HostStatusCurrent" Text="等待" MaxWidth="170" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="11.8" FontWeight="SemiBold" Foreground="#1E2F45" VerticalAlignment="Center" Margin="0,0,9,0"/>
+      <Border Style="{StaticResource ProtoPill}" Padding="8,0" Margin="0,0,9,0"><TextBlock x:Name="ActiveReturnHotkey" FontFamily="Consolas" FontSize="10.5" Foreground="#41587A" VerticalAlignment="Center"/></Border>
       <Button Content="打开小窗" Style="{StaticResource ProtoSmallButton}" MinWidth="78" Click="OpenHostMini_Click" Margin="0,0,7,0"/>
       <Button Content="归还主控" Style="{StaticResource ProtoSmallPrimaryButton}" MinWidth="88" Click="ReturnHost_Click" Margin="0"/>
+      <Button Content="只收回键鼠" Style="{StaticResource ProtoSmallButton}" ToolTip="紧急结束预览操作，不切换显示器输入源" Click="ReclaimInput_Click" Margin="7,0,0,0"/>
     </WrapPanel>
-  </Grid>
+  </StackPanel>
 </Border>
 
-<!-- 显示器接口条：标题行（图标+名称+共用显示器+编辑接口）与胶囊行左对齐，胶囊左边缘对齐名称文字 -->
+<Border x:Name="NetworkRecoveryPanel" Background="#FFF5E1" CornerRadius="10" Padding="12" Margin="0,0,0,12" Visibility="Collapsed">
+  <DockPanel><Button x:Name="ResumeHostButton" DockPanel.Dock="Right" Content="确认网络并恢复" Click="ResumeHost_Click" Style="{StaticResource ProtoSmallButton}"/>
+    <TextBlock x:Name="HostNetworkNotice" Visibility="Collapsed" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#85410D"/>
+  </DockPanel>
+</Border>
+<!-- 显示器接口条 -->
 <Border Background="#FFFFFF" BorderBrush="#E5EDF8" BorderThickness="1" CornerRadius="14" Padding="17,13,17,14" Margin="0,0,0,12">
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -1741,6 +1748,6 @@
         <Border x:Name="FeedbackToast" Grid.RowSpan="3" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,20" Background="#1E2F45" CornerRadius="10" Padding="14,8" Visibility="Collapsed" IsHitTestVisible="False" Opacity="0.96">
             <TextBlock x:Name="FeedbackToastText" FontSize="12.5" Foreground="#FFFFFF" TextWrapping="Wrap" MaxWidth="720"/>
         </Border>
-        <Border Grid.Row="2" Visibility="Collapsed" Padding="24,12" Background="#E1ECFA" BorderBrush="#C3D8F2" BorderThickness="0,1,0,0"><StackPanel><TextBlock x:Name="Feedback" Text="独立测试版：测试前请正常停止正在运行的其他键鼠共享。" Foreground="#284C7B" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="HostNetworkNotice" Visibility="Collapsed" Foreground="#85410D" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0"/><Expander x:Name="ErrorDetailsExpander" Visibility="Collapsed" Header="查看详细原因" Foreground="#365C90" Margin="0,6,0,0"><TextBox x:Name="ErrorDetailsText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/></Expander></StackPanel></Border>
+        <Border Grid.Row="2" Visibility="Collapsed" Padding="24,12" Background="#E1ECFA" BorderBrush="#C3D8F2" BorderThickness="0,1,0,0"><StackPanel><TextBlock x:Name="Feedback" Text="独立测试版：测试前请正常停止正在运行的其他键鼠共享。" Foreground="#284C7B" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/><Expander x:Name="ErrorDetailsExpander" Visibility="Collapsed" Header="查看详细原因" Foreground="#365C90" Margin="0,6,0,0"><TextBox x:Name="ErrorDetailsText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/></Expander></StackPanel></Border>
     </Grid>
 </Window>

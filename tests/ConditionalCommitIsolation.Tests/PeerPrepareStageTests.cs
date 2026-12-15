@@ -538,7 +538,8 @@ public sealed partial class LiveTlsConsentCapabilityTests
     [InlineData("MultiDeviceCredentialVault.cs", "1A8624F45044AA550A2BAF04C12F303CB79FA88AA484F9062327BE8526973CFB")]
     [InlineData("MultiDeviceCredentialVault.PendingGrant.cs", "529C5CB702E3D09A01E68394EF5F2202E49ABEA348BDEDBB66C25D749EC0E380")]
     [InlineData("MultiDeviceCredentialVault.PendingFreeze.cs", "7147A07C84637BEA21EA8EFEDD3192EC3C712675A73B8A23E8B9408DA278FC0A")]
-    [InlineData("PeerInvitationStore.Pending.cs", "7978C6A0241B875077EE942FAA595995A945094FD53C292C3FE87DA4B301B708")]
+    [InlineData("PeerInvitationStore.Pending.cs", "4B5AB20897FCEF8975194FCA8F91D6E0F3C4F5A09BC92ABF2861D9D988D26CA1")]
+    [InlineData("MultiDeviceCredentialVault.DisplayGrants.cs", "E1B4D6B39532920135A34DAF48158EEA501BB5A1C7B6400B7BA75E8FF3C8CCFF")]
     public void TestVariantsMustBeReviewedWhenProductSourcesChange(string file, string expectedHash)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

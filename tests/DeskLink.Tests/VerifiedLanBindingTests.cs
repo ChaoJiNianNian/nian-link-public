@@ -7,6 +7,21 @@ namespace DeskLink.Tests;
 public sealed class VerifiedLanBindingTests
 {
     [Fact]
+    public void ReapprovalRejectsSyntheticOrAmbiguousNetworksAndReplacedAdapters()
+    {
+        var address = IPAddress.Parse("192.168.40.20");
+        var adapter = new LanInterfaceSnapshot("wifi", "wireless", NetworkInterfaceType.Wireless80211,
+            OperationalStatus.Up, [address], "original");
+        var old = VerifiedLanBinding.FromSnapshots(address, true, [adapter]);
+        Assert.Throws<InvalidOperationException>(() => old.ReapproveCurrentNetwork(true));
+        Assert.Throws<InvalidOperationException>(() => old.ReapproveCurrentNetwork(false));
+        Assert.True(old.MatchesDisplaySnapshot([adapter]));
+        Assert.False(old.MatchesDisplaySnapshot([adapter with { Id = "other" }]));
+        Assert.False(old.MatchesDisplaySnapshot([adapter, adapter with { Id = "other" }]));
+        Assert.False(old.MatchesDisplaySnapshot([adapter with { Addresses = [IPAddress.Parse("192.168.40.21")] }]));
+    }
+
+    [Fact]
     public async Task DisplayProbeCannotReturnStaleSuccessAfterConcurrentRevocation()
     {
         var address = IPAddress.Parse("192.168.40.20");

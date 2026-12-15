@@ -20,6 +20,16 @@ public sealed class VerifiedLanBinding
     private long checkedAt;
     private int revoked;
     public IPAddress Address => new(address.GetAddressBytes());
+    // Never revive a revoked binding: delayed work can still hold it.
+    public VerifiedLanBinding ReapproveCurrentNetwork(bool userApproved)
+    {
+        if (!liveProbe || !userApproved)
+            throw new InvalidOperationException("需要重新确认当前局域网。");
+        var snapshot = ReadInterfaces();
+        if (!MatchesDisplaySnapshot(snapshot))
+            throw new InvalidOperationException("原网卡或地址已变化。请重新打开应用，选择当前网络并核对配对。");
+        return FromSnapshots(address, true, snapshot, liveProbe: true);
+    }
     // A missing captured ID cannot be upgraded into a discovery network binding.
     internal bool MatchesInterface(string name, string id) => addressUniqueAtApproval && !string.IsNullOrWhiteSpace(interfaceId) &&
         string.Equals(interfaceName, name, StringComparison.Ordinal) && string.Equals(interfaceId, id, StringComparison.Ordinal);

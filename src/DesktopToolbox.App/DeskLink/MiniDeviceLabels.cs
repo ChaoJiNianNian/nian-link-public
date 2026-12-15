@@ -11,7 +11,10 @@ public static class MiniDeviceLabels
         {
             var alias = displayName(device.Name);
             if (string.IsNullOrWhiteSpace(alias) || alias == device.Name) return device;
-            return device with { Label = alias };
+            var suffix = " · " + device.Name;
+            var prefix = device.Label.EndsWith(suffix, StringComparison.Ordinal)
+                ? device.Label[..^device.Name.Length] : "";
+            return device with { Label = prefix + alias };
         }).ToArray();
     }
 }

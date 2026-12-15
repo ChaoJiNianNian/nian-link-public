@@ -77,7 +77,7 @@ public partial class MainWindow
         HostEmptyButton.Content = host is null ? "准备主控" : "添加设备";
         HostEmptyButton.Tag = host is null ? "HostConnectionCard" : "HostPairingCard";
         HostStartButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-        HostStartButton.IsEnabled = host is not null && HostDevices.Items.Count > 0;
+        HostStartButton.IsEnabled = host?.NetworkLossStatus == HostNetworkLossStatus.None && HostDevices.Items.Count > 0;
         HostStopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         HostSelectedActions.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
         HostClipboard.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;

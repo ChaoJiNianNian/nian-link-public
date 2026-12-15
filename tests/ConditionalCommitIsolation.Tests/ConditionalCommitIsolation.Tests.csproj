@@ -13,6 +13,15 @@
          Some current sources and the reconstructed Historical/SecurePairingPeer.cs are compatibility inputs;
          this hybrid test assembly is not a reconstruction of the original product or its complete source. -->
     <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/AssemblyInfo.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/AppVersions.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/DeskLinkHotkeys.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/MultiDeviceCredentialVault.DisplayGrants.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/CollaborationClient.Lifetime.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/DisplayNameWire.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Coordination/DisplayOfferCandidate.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Coordination/GrantBoundDisplayCandidate.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Coordination/GrantBoundScreenRouter.cs" LinkBase="ProductSource" />
+    <Compile Include="../../src/DesktopToolbox.DeskLink/Coordination/MultiPeerPreviewManager.Reclaim.cs" LinkBase="ProductSource" />
     <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/CollaborationClient.LivePreview.cs" LinkBase="ProductSource" />
     <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/CollaborationClient.cs" LinkBase="ProductSource" />
     <Compile Include="../../src/DesktopToolbox.DeskLink/Collaboration/CollaborationExchange.cs" LinkBase="ProductSource" />

@@ -173,6 +173,8 @@ public sealed partial class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposab
 #endif
         Volatile.Read(ref lastError);
     public HostNetworkLossStatus NetworkLossStatus => (HostNetworkLossStatus)Volatile.Read(ref networkLossStatus);
+    private long focusGeneration;
+    public long FocusGeneration => Interlocked.Read(ref focusGeneration);
     public bool OwnsLiveKeyboardProcess(int processId) => keyboard is MultiPeerKeyboardSession owned && owned.OwnsLiveProcess(processId);
 
     public async Task<string> PrepareControlIdentityAsync(CancellationToken ct)
@@ -533,6 +535,19 @@ public sealed partial class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposab
         finally { gate.Release(); }
     }
 
+    // This entry is local to the host. It is never exposed as a remote command.
+    public async Task<DeskLinkSwitchResult> ReclaimLocalInputAsync(CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var manager = previewManager ?? throw new InvalidOperationException("共享尚未运行。");
+            return await manager.ReclaimHostInputAsync(ct);
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task<DeskLinkSwitchResult> SwitchKeyboardAsync(string target, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -609,7 +624,7 @@ public sealed partial class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposab
     private sealed class HostPreviewControl(MultiPeerRuntime runtime, string peer) : IDeskflowPreviewControl
     {
         public bool PreviewHandoffSupported => true;
-        public string PreviewReturnShortcut => "Ctrl+Alt+F11";
+        public string PreviewReturnShortcut => runtime.previewManager?.HostReturnShortcut ?? "请使用归还按钮";
         public string PreviewHandoffHint => "请先连接设备并开启画面";
         public Task<DeskflowPreviewState> BeginPreviewAsync(CancellationToken cancellationToken = default) => runtime.BeginPreviewAsync(peer, cancellationToken);
         public Task<DeskflowPreviewState> RenewPreviewAsync(string id, CancellationToken cancellationToken = default) => runtime.RenewPreviewAsync(id, cancellationToken);
@@ -1368,6 +1383,7 @@ public sealed partial class MultiPeerRuntime : IMultiPeerRuntime, IAsyncDisposab
     {
         var coordinator = previewManager; var lifetime = activeLifetime;
         if (coordinator is null || lifetime is null || !ReferenceEquals(sender, keyboard)) return;
+        Interlocked.Increment(ref focusGeneration);
         try { await coordinator.OnFocusChangedAsync(change, lifetime.Token); }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }

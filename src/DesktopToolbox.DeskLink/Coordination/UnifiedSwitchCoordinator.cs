@@ -173,10 +173,9 @@ public sealed partial class UnifiedSwitchCoordinator : IAsyncDisposable
         lifetime.Dispose();
     }
 
-#if NIAN_FENCE_RESEARCH
     // Only for a coordinator exclusively owned by the manager gate. Unlike
     // DisposeAsync this never invokes the old preview's ReturnPreviewInsideAsync.
-    internal async Task AbandonPreviewWithoutReturnForResearchAsync(CancellationToken token)
+    internal async Task RetirePreviewWithoutReturnAsync(CancellationToken token)
     {
         await gate.WaitAsync(token);
         try
@@ -184,7 +183,10 @@ public sealed partial class UnifiedSwitchCoordinator : IAsyncDisposable
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             lifetime.Dispose();
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); gate.Dispose(); }
     }
+#if NIAN_FENCE_RESEARCH
+    internal Task AbandonPreviewWithoutReturnForResearchAsync(CancellationToken token) =>
+        RetirePreviewWithoutReturnAsync(token);
 #endif
 }

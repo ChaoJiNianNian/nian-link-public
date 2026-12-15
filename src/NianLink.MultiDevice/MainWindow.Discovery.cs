@@ -215,10 +215,16 @@ public partial class MainWindow
         finally { if (startClaimed) autoPeerDiscovery.ScanStartFinished(); }
     }
 
+    // Background retries are restricted to an explicitly packaged peer and
+    // an existing trust record. Discovery and new approvals stay foreground-only.
+    private bool SavedConnectionAllowed => IsLoaded && !exitRequested &&
+        AutoConnectionPolicy.MayConnectSaved(productRole, ModeTabs.SelectedIndex == 1,
+            PeerDiscoveryPage && WindowState != WindowState.Minimized, PeerControlUnresolved);
+
     private void TryConnectSavedPeer()
     {
         var store = peerStore;
-        if (store is null || !PeerDiscoveryPage || !IsLoaded || WindowState == WindowState.Minimized || busy ||
+        if (store is null || !SavedConnectionAllowed || busy ||
             discoveryStops != 0 || peer is not null || PeerDiscoveryPairingBusy() || discoveryLifetime.Current is not null) return;
         MultiPeerInvitation? saved;
         try { saved = store.Get(); }
@@ -231,11 +237,11 @@ public partial class MainWindow
     {
         await WorkAsync(async () =>
         {
-            if (visit != peerDiscoveryVisit || !PeerDiscoveryPage || WindowState == WindowState.Minimized ||
+            if (visit != peerDiscoveryVisit || !SavedConnectionAllowed ||
                 peer is not null || PeerDiscoveryPairingBusy() || !ReferenceEquals(peerStore, store) || !ReferenceEquals(store.Get(), invitation)) return;
 #if FILELESS_PAIRING_CANDIDATE
             await RequireSettledPeerPairingAsync();
-            if (visit != peerDiscoveryVisit || !PeerDiscoveryPage || WindowState == WindowState.Minimized ||
+            if (visit != peerDiscoveryVisit || !SavedConnectionAllowed ||
                 peer is not null || PeerDiscoveryPairingBusy() || !ReferenceEquals(peerStore, store) || !ReferenceEquals(store.Get(), invitation)) return;
 #endif
             if (!autoPeerConnection.TryBegin(hasPairing: true, ready: true)) return;
@@ -466,6 +472,8 @@ public partial class MainWindow
 
     private void RefreshDiscoveryUi()
     {
+        if (productRole == AutomaticPackageRole.Peer && (!PeerDiscoveryPage || WindowState == WindowState.Minimized))
+            TryConnectSavedPeer();
         TryStartAutomaticHostScan();
         TryStartAutomaticPeerResponder();
         var run = discoveryLifetime.Current;

@@ -50,9 +50,8 @@ public partial class MainWindow
             displayModeChangePending = false;
         }
     }
-#endif
-
     private bool displayModeSyncRunning;
+#endif
 
     /// <summary>The saved screen topology is the source of truth; the in-memory choice only
     /// remembers a pending edit. Without this the radios fall back to "separate screens"
@@ -186,8 +185,8 @@ public partial class MainWindow
 
     private void ShowSettingsPage(string name)
     {
-        // 原型的侧栏没有独立“准备主控/配对”页：这两处旧入口并入发现与配对页。
-        name = name switch { "HostConnectionCard" => "HostPairingCard", "PeerPairingCard" => "PeerConnectionCard", _ => name };
+        // Network selection and device exports live on the host preparation card.
+        if (name == "PeerPairingCard") name = "PeerConnectionCard";
         bool isHost = System.Array.IndexOf(HostPages, name) >= 0;
         var pages = isHost ? HostPages : PeerPages;
         if (System.Array.IndexOf(pages, name) < 0) return;

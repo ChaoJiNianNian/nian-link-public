@@ -343,6 +343,7 @@ public sealed class DisplayWorkerLifecycleTests
         public static async Task<Environment> CreateAsync()
         {
             var work = TestWorkRoot.Directory;
+            Directory.CreateDirectory(work);
             for (var current = work; current is not null; current = Path.GetDirectoryName(current))
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked test path is not allowed.");
             var name = "worker-lifecycle-" + Guid.NewGuid().ToString("N");
@@ -393,7 +394,7 @@ public sealed class DisplayWorkerLifecycleTests
         {
             try { await Server.DisposeAsync(); } catch (InvalidOperationException) { }
             await identity.DisposeAsync(); await vault.DisposeAsync();
-            var root = Path.GetFullPath(@"D:\Projects\nian-link\tests\.work");
+            var root = Path.GetFullPath(TestWorkRoot.Directory);
             var full = Path.GetFullPath(path); var name = Path.GetFileName(full);
             if (!string.Equals(Path.GetDirectoryName(full), root, StringComparison.OrdinalIgnoreCase) ||
                 !name.StartsWith("worker-lifecycle-", StringComparison.Ordinal) || !Guid.TryParseExact(name[17..], "N", out _))

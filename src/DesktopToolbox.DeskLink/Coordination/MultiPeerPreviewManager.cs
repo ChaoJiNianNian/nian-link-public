@@ -12,6 +12,7 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
     private UnifiedSwitchCoordinator? current;
     private bool disposed;
+    internal string HostReturnShortcut { get; } = DeskLinkHotkeys.Current.ReturnLabel.Replace(" ", "");
 #if DISPLAY_LINK_CANDIDATE
     private long? focusBlockedByDisplayRevision;
     private bool trackObservationBlockedFocus;
@@ -43,6 +44,7 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            RequireReclaimSettled();
             if (display is not null || (await ReadCurrentAsync(ct).ConfigureAwait(false)).HasSession)
                 throw new InvalidOperationException("当前正在使用画面操作，无法启用显示器候选。");
             var state = await keyboard.GetStateAsync(ct).ConfigureAwait(false);
@@ -91,6 +93,7 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            RequireReclaimSettled();
             // An already delivered display operation may still reach the screen.
             // Do not start a fresh preview handoff until it has finished.
             if (display is IDisplayOperationLifetime { HasUnresolvedOperation: true })
@@ -326,6 +329,7 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
 
     private async Task PrepareNormalSwitchInsideAsync(string requester, CancellationToken ct)
     {
+        RequireReclaimSettled();
         if (current is null) return;
         var state = await ReadCurrentAsync(ct);
         if (!state.HasSession) return;
@@ -345,6 +349,7 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
 #if NIAN_FENCE_RESEARCH
             if (emergencyUnknown) return;
 #endif
+            if (hostReclaimUnconfirmed) return;
             var preview = await ReadCurrentAsync(ct);
             var state = await keyboard.GetStateAsync(ct);
             if (preview.HasSession) displayGuard.RecordPreview(state.Revision);
@@ -417,8 +422,8 @@ public sealed partial class MultiPeerPreviewManager : IAsyncDisposable
         { displayGuard.RecordPreview(long.MaxValue); }
     }
 
-    private DeskflowPreviewState Label(DeskflowPreviewState state) => state.ViewerComputer != host && state.HasSession
-        ? state with { ReturnShortcut = "请使用归还按钮" } : state;
+    private DeskflowPreviewState Label(DeskflowPreviewState state) => !state.HasSession ? state :
+        state with { ReturnShortcut = state.ViewerComputer == host ? HostReturnShortcut : "请使用归还按钮" };
 
     public async ValueTask DisposeAsync()
     {

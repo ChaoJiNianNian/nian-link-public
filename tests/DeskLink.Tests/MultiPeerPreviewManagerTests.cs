@@ -355,9 +355,9 @@ public sealed class MultiPeerPreviewManagerTests
         Assert.Empty(display.Targets);
     }
 
-    private sealed class MovesAfterReplyKeyboard : IMultiPeerKeyboard
+    private sealed class MovesAfterReplyKeyboard(string initial = "host") : IMultiPeerKeyboard
     {
-        private string active = "host";
+        private string active = initial;
         private long revision = 1;
         public Task<DeskLinkState> StartAsync(CancellationToken ct) => GetStateAsync(ct);
         public Task<DeskLinkState> GetStateAsync(CancellationToken ct) => Task.FromResult(new DeskLinkState
@@ -370,6 +370,41 @@ public sealed class MultiPeerPreviewManagerTests
         }
         public Task<DeskLinkState> StopAsync(CancellationToken ct) => GetStateAsync(ct);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData("host")]
+    [InlineData("one")]
+    public async Task LocalReclaimRetiresViewerWithoutSwitchingDisplayOrReplayingTheLease(string viewer)
+    {
+        var keyboard = new Keyboard();
+        keyboard.MoveExternally(viewer);
+        var display = new Display();
+        var clock = new Clock();
+        var manager = new MultiPeerPreviewManager("host", ["one"], keyboard, clock, display);
+        var previous = await manager.BeginAsync(viewer, "one");
+        Assert.True(previous.IsActive);
+        Assert.True((await manager.ReclaimHostInputAsync()).InputTransferred);
+        var state = await keyboard.GetStateAsync(default);
+        await manager.OnFocusChangedAsync(new FocusChangedEvent("host", state.Revision));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.RenewAsync(viewer, previous.Id!));
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.False((await manager.ReadAsync()).HasSession);
+        await manager.DisposeAsync();
+        Assert.Equal("host", keyboard.Active);
+        Assert.Empty(display.Targets);
+    }
+
+    [Fact]
+    public async Task UnconfirmedReclaimBlocksHandoffsAndDisplayUntilHostRetries()
+    {
+        var display = new Display();
+        await using var manager = new MultiPeerPreviewManager("host", ["one","two"], new MovesAfterReplyKeyboard("one"), display: display);
+        Assert.False((await manager.ReclaimHostInputAsync()).InputTransferred);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.BeginAsync("host", "one"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.SwitchNormalAsync("host", "one"));
+        await manager.OnFocusChangedAsync(new FocusChangedEvent("two", 3));
+        Assert.Empty(display.Targets);
     }
 
     private sealed class Display : IUnifiedDisplayControl
