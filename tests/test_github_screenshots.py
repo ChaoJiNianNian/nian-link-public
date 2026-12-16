@@ -63,6 +63,26 @@ class ScreenshotCandidateTests(unittest.TestCase):
                 screenshot_links.add(path)
         self.assertEqual(screenshot_links, set(candidate.SCREENSHOT_HASHES))
 
+    def test_guide_demo_is_reviewed_and_links_to_collected_images(self):
+        name = 'docs/demos/device-preview.gif'
+        guide = (ROOT / 'docs/USER-GUIDE.md').read_text(encoding='utf-8')
+        included = set(candidate.collect(ROOT))
+        self.assertIn(name, candidate.REQUIRED_FILES)
+        self.assertIn('](demos/device-preview.gif)', guide)
+        for target in re.findall(r'!\[[^\]]*\]\(([^)]+)\)', guide):
+            self.assertIn(posixpath.normpath(posixpath.join('docs', unquote(target))), included)
+        data = candidate.payload(ROOT, name)
+        self.assertTrue(data.startswith(b'GIF89a'))
+        self.assertEqual(struct.unpack_from('<HH', data, 6), (619, 560))
+        self.assertIn(b'NETSCAPE2.0', data)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data + b'modified')
+            with self.assertRaisesRegex(ValueError, 'demo'):
+                candidate.payload(root, name)
+
     def test_modified_screenshot_is_refused(self):
         name = next(iter(candidate.SCREENSHOT_HASHES))
         with tempfile.TemporaryDirectory() as tmp:

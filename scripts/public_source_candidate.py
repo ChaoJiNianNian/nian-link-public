@@ -62,6 +62,7 @@ SINGLE_FILES = (
     'docs/screenshots/windows-devices.png',
     'docs/screenshots/windows-screen.png',
     'docs/screenshots/README.md',
+    'docs/demos/device-preview.gif',
     'tests/test_github_screenshots.py',
     'docs/功能详解.md',
     'docs/Windows原生源码本机全链证据.md', 'docs/windows-native-local-evidence.json',
@@ -140,7 +141,10 @@ SCREENSHOT_HASHES = {
     'docs/screenshots/windows-devices.png': '2ace6782b75f6ef13d1020362810b9e814a9d29512a572a05a7916a497e6c595',
     'docs/screenshots/windows-screen.png': '6fb1229289c277305fced3b98bc64b92baee7f339b87b15b4f5102bbdabd6f3a',
 }
-BINARY_ALLOW |= set(SCREENSHOT_HASHES)
+DEMO_HASHES = {
+    'docs/demos/device-preview.gif': '76ea7660451eedf2d76a6b7703547e5457f5b08b50b1cc1c14cbbd5722b0697c',
+}
+BINARY_ALLOW |= set(SCREENSHOT_HASHES) | set(DEMO_HASHES)
 TEXT_FILES = {'LICENSE', '.gitignore', '.gitattributes', 'vendor/deskflow/original/settings/Deskflow.conf'}
 TEXT_FILES |= {'vendor/notices/qttools-6.8.3/src/assistant/qlitehtml/src/3rdparty/litehtml/LICENSE', 'vendor/notices/qttools-6.8.3/src/assistant/qlitehtml/src/3rdparty/litehtml/src/gumbo/LICENSE'}
 REQUIRED_FILES = {
@@ -503,7 +507,7 @@ RESEARCH_REQUIRED_FILES = {
     'tests/experiments/VaultGrantIdentity/README.md',
     'tests/experiments/VaultGrantIdentity/VaultGrantIdentity.Tests.csproj',
 }
-REQUIRED_FILES |= RESEARCH_REQUIRED_FILES
+REQUIRED_FILES |= RESEARCH_REQUIRED_FILES | set(DEMO_HASHES)
 # Exact upstream notice inventory prevents silently omitting audited source licenses.
 DOTNET_MANIFESTS = {'vendor/notices/dotnet-runtime-10.0.14/source-manifest.json': 'd183cacd1be75c2674c13fc59c703a0be9d79e823db3d5eea2ee89c2dde3d8e9', 'vendor/notices/dotnet-runtime-10.0.15/source-manifest.json': '8d0a90555d855eab88298548896c5e4644e87aade4551e0be9e66d2cdd1f2a60', 'vendor/notices/windows-runtime-packages/source-manifest.json': '179b7f931e64adf117a2a3d855ed88104f101438025cba9f322c327cdfb6a28c'}
 DOTNET_NOTICE_PATHS = {
@@ -778,6 +782,8 @@ def payload(root: Path, relative: str) -> bytes:
     value = path.read_bytes()
     if relative in SCREENSHOT_HASHES and hashlib.sha256(value).hexdigest() != SCREENSHOT_HASHES[relative]:
         raise ValueError('screenshot content does not match reviewed image: ' + relative)
+    if relative in DEMO_HASHES and hashlib.sha256(value).hexdigest() != DEMO_HASHES[relative]:
+        raise ValueError('demo content does not match reviewed animation: ' + relative)
     if len(value) > 8 * 1024 * 1024:
         raise ValueError('candidate file exceeds review limit: ' + relative)
     if (ext in TEXT_EXTENSIONS or relative in TEXT_FILES) and value and (

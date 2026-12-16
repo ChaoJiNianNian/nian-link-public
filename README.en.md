@@ -1,8 +1,10 @@
 # Nian Link
 
-> One keyboard and mouse, two computers. LAN multi-device collaboration for Windows and macOS: shared input, screen preview, and file transfer.
+> Share a keyboard and mouse across Windows and macOS computers on your local network. Preview a desktop or send a file between devices.
 
 [中文](README.md) · [User guide](docs/USER-GUIDE.md) · [Build notes](docs/BUILDING.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+
+**[First connection walkthrough in Chinese](docs/USER-GUIDE.md)** · [Screen sharing and animated example](docs/USER-GUIDE.md#设备画面) · [Troubleshooting](docs/USER-GUIDE.md#常见问题)
 
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 ![License](https://img.shields.io/badge/license-GPL--2.0--only-blue)

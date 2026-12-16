@@ -8,9 +8,22 @@
 ![许可](https://img.shields.io/badge/license-GPL--2.0--only-blue)
 ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 
-**开发中 / 内测：多设备候选版本 0.3.2。** 不提供正式安装包，不承诺稳定、自动重连或无人值守访问。当前安装包未签名，Mac 端未公证；第三方许可和对应源码审查尚未完成。
+**开发中 / 内测：多设备候选版本 0.3.2。** 目前提供便携内测包，不承诺稳定、自动重连或无人值守访问。Windows 包未签名，Mac 端未公证。第三方许可和对应源码审查尚未完成。
 
 **main 分支更新**　Windows 主控新增「只收回键鼠」和断网后的「确认网络并恢复」，修正共用显示器的重复切换路径和快捷键冲突。上述改动尚未包含在 v0.3.2 下载包中。详见[操作说明](docs/USER-GUIDE.md)及[验证记录](docs/稳定性改进计划.md)。
+
+## 第一次用年年互联
+
+**[打开完整图文教程](docs/USER-GUIDE.md)**　[选下载包](docs/USER-GUIDE.md#下载与启动) · [配对两台电脑](docs/USER-GUIDE.md#首次配对) · [查看设备画面](docs/USER-GUIDE.md#设备画面) · [传文件](docs/USER-GUIDE.md#文件与剪贴板) · [排查问题](docs/USER-GUIDE.md#常见问题)
+
+1. **选对包。** 接着键盘鼠标的 Windows 下载 Host。另一台 Windows 下载 Peer，Apple 芯片 Mac 下载 arm64。请到 [v0.3.2 下载页](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 选择对应 ZIP。
+2. **连接两台电脑。** 两端进入「发现与配对」。被控端开放发现，主控选择设备发起安全配对。双方核对完整指纹，再确认两端都已连接。
+3. **切过去，再切回来。** 在「设备」选目标，点「切换到这台电脑」。默认用 **Ctrl + Alt + F11** 归还主控。
+4. **想在 Windows 看 Mac 桌面？** Mac 开启「允许对方看 Mac 画面」，Windows 选中这台 Mac 并开启「允许查看对方画面」。[分别检查两端权限](docs/USER-GUIDE.md#设备画面)。
+
+![设备画面操作示意，预览、开始操作、打开文件夹、归还键鼠](docs/demos/device-preview.gif)
+
+*上图是模拟桌面的操作动画，用来说明查看和控制的区别。实际画面取决于授权和网络。*
 
 ## 能做什么
 
@@ -25,7 +38,10 @@
 
 ## 界面预览
 
-以下截图来自隔离测试界面渲染，使用合成设备、状态和资料，**不是真实连接或正式版截图**。Windows 图由 WPF 测试夹具生成；Mac 图由 Avalonia Headless 生成，**不是 Mac 真机截图**。详见 [图片来源与核查范围](docs/screenshots/README.md)。
+<details>
+<summary>展开查看 Windows 和 Mac 的 8 张界面参考图</summary>
+
+以下测试截图展示入口位置，部分画面处于未连接或未授权状态。Windows 图来自 WPF 测试夹具，Mac 图来自 Avalonia Headless，设备和资料均为模拟数据。详见[图片来源与核查范围](docs/screenshots/README.md)。
 
 | Windows 主控：设备 | Windows 主控：画面权限 |
 | --- | --- |
@@ -43,6 +59,8 @@
 | --- | --- |
 | ![Mac 键鼠共享页面，Headless 渲染](docs/screenshots/mac-keyboard.png) | ![Mac 文件与文字页面，Headless 渲染](docs/screenshots/mac-files.png) |
 
+</details>
+
 ## 技术栈
 
 - Windows 主控 / 被控：.NET 10 + WPF（多设备候选经 `NianLink.DiscoveryPortable` 打包）。
@@ -50,7 +68,7 @@
 - 键鼠核心：[Deskflow](https://github.com/deskflow/deskflow)（GPL-2.0）；自有托管层负责配对、加密通道、文件/剪贴板/画面消息与状态展示。
 - 测试：xUnit 托管测试、Python 仓库自检脚本、Avalonia Headless 界面渲染与截图对比。
 
-## 快速开始
+## 使用和开发资料
 
 - 使用与配对流程：[安装与使用](docs/USER-GUIDE.md)、[功能详解](docs/功能详解.md)。
 - 从源码构建：[构建说明](docs/BUILDING.md)；需要 .NET 10 SDK，Mac 端需要 macOS 14+ 与 Xcode Command Line Tools，原生预览/显示桥组件需另行准备。
