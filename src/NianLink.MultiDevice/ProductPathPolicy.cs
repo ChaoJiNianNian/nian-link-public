@@ -18,7 +18,7 @@ internal static class ProductPathPolicy
         resolved = Array.Empty<string>();
         try
         {
-            if (args.Length != 1 || args[0] != "--product" || role is not (AutomaticPackageRole.Host or AutomaticPackageRole.Peer) ||
+            if (args is not ([] or ["--product"]) || role is not (AutomaticPackageRole.Host or AutomaticPackageRole.Peer) ||
                 !Path.IsPathFullyQualified(profileRoot) || !Path.IsPathFullyQualified(appDirectory)) return false;
             var root = Path.GetFullPath(profileRoot);
             var app = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDirectory));

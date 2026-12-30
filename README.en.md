@@ -10,7 +10,11 @@
 ![License](https://img.shields.io/badge/license-GPL--2.0--only-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 
-**Development / internal testing: multi-device candidate 0.3.2.** No public installer is provided; stability, automatic reconnect, and unattended access are not promised. Current packages are unsigned; the macOS app is not notarized, and third-party licensing/corresponding-source review is incomplete.
+**Windows 0.3.3 prerelease** · [Host setup](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Host-0.3.3-Setup.exe) · [Peer setup](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Peer-0.3.3-Setup.exe) · [Apple Silicon Mac peer 0.3.2](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Mac-0.3.2-arm64.zip)
+
+Install Host on the Windows PC with the physical keyboard and mouse. Use Peer on the other Windows PC. If the 0.3.2 Windows ZIP asked for a display-test launcher, switch to the new installer. Launch Nian Link from the Start menu. No command-line arguments are needed.
+
+The Windows builds are unsigned. The Mac build is unchanged and has not been notarized. Verify [checksums](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.3) before use. Use only on a trusted LAN.
 
 ## Features
 
@@ -61,7 +65,7 @@ Both users must verify device fingerprints during pairing. macOS accessibility a
 ## Status and limitations
 
 - The 0.3.2 candidate has a full UI pass on all three apps plus a page-by-page Mac peer fix round (status pills, discovered-device list, real connection details, wireless smooth mode).
-- Formal installers, clean-device installation, disconnect/emergency-return handling, and four simultaneous peers are not fully verified.
+- Clean-device installation, physical display switching, cross-platform recovery, and four simultaneous peers are not fully verified.
 - Legacy toolbox acceptance records only cover specific devices and do not replace automated checks, clean-environment builds, or two-machine acceptance for this standalone project.
 
 ## License

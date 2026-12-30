@@ -27,7 +27,7 @@ public partial class MainWindow
         panel.Children.Add(new TextBlock { Text = "保存设备包后，发送给要连接的 Windows 或 Mac 电脑。", TextWrapping = TextWrapping.Wrap });
         var buttons = new WrapPanel();
         windowsDevicePackageButton = new Button { Content = "保存 Windows 设备包", IsEnabled = false };
-        macDevicePackageButton = new Button { Content = "保存 Mac 设备包", IsEnabled = false };
+        macDevicePackageButton = new Button { Content = "保存 Mac 0.3.2（Apple 芯片）", IsEnabled = false };
         windowsDevicePackageButton.Click += (_, _) => ExportDevicePackage("Windows");
         macDevicePackageButton.Click += (_, _) => ExportDevicePackage("Mac");
         buttons.Children.Add(windowsDevicePackageButton); buttons.Children.Add(macDevicePackageButton);

@@ -55,14 +55,25 @@ public partial class MainWindow
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
     }
 
-    private void SaveUiPreferences()
+    private bool SaveUiPreferences(bool enabled)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(UiPreferencesFile)!);
-            File.WriteAllText(UiPreferencesFile, JsonSerializer.Serialize(new UiPreferences(minimizeToTrayOnClose)));
+            var temporary = UiPreferencesFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(new UiPreferences(enabled)));
+                File.Move(temporary, UiPreferencesFile, overwrite: true);
+                return true;
+            }
+            finally { File.Delete(temporary); }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Feedback.Text = "设置保存未完成：" + UserErrorMessage.For(error); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Feedback.Text = "设置保存未完成：" + UserErrorMessage.For(error);
+            return false;
+        }
     }
 
     private void HostAutoStart_Click(object sender, RoutedEventArgs e) => SetAutoStart(HostAutoStartToggle?.IsChecked == true);
@@ -76,7 +87,9 @@ public partial class MainWindow
             if (enabled)
             {
                 var executable = Environment.ProcessPath ?? throw new InvalidOperationException("无法定位程序路径。");
-                key.SetValue(AutoStartValueName, '"' + executable + '"');
+                var command = '"' + executable + '"';
+                if (productRole == AutomaticPackageRole.Host) command += " --product";
+                key.SetValue(AutoStartValueName, command);
             }
             else key.DeleteValue(AutoStartValueName, throwOnMissingValue: false);
             Feedback.Text = enabled ? "已开启开机自动启动。" : "已关闭开机自动启动。";
@@ -92,9 +105,13 @@ public partial class MainWindow
 
     private void SetMinimizeToTray(bool enabled)
     {
+        if (!SaveUiPreferences(enabled))
+        {
+            if (HostMinimizeToTrayToggle is not null) HostMinimizeToTrayToggle.IsChecked = minimizeToTrayOnClose;
+            return;
+        }
         minimizeToTrayOnClose = enabled;
         if (HostMinimizeToTrayToggle is not null && HostMinimizeToTrayToggle.IsChecked != enabled) HostMinimizeToTrayToggle.IsChecked = enabled;
-        SaveUiPreferences();
         Feedback.Text = enabled ? "关闭窗口时将最小化到托盘。" : "关闭窗口时将询问退出方式。";
     }
 
@@ -106,8 +123,16 @@ public partial class MainWindow
         HostSettingsVersion.Text = $"年年互联 {AppVersions.Current} · Windows 主控 · 设备已配对 {devices} 台";
     }
 
-    private void CheckUpdate_Click(object sender, RoutedEventArgs e) =>
-        Feedback.Text = $"当前为内测版 {AppVersions.Current}，暂未提供在线更新。";
+    private void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://github.com/ChaoJiNianNian/nian-link-public/releases")
+                { UseShellExecute = true });
+            Feedback.Text = $"本机版本 {AppVersions.Current}，请在 GitHub 发布页查看对应设备的更新。";
+        }
+        catch (Exception error) { ShowFailure(error, "打开发布页"); }
+    }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {

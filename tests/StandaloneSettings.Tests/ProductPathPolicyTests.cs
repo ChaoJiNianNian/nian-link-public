@@ -3,6 +3,26 @@ using NianLink.MultiDevice;
 
 public sealed class ProductPathPolicyTests
 {
+    [Theory]
+    [InlineData("Host")]
+    [InlineData("Peer")]
+    public void DoubleClickAndShortcutUseTheSameValidatedProduct(string roleName)
+    {
+        using var work = SyntheticWorkDirectory.Create("entry-");
+        var root = Path.Combine(work.Path, "profiles");
+        var app = MakeApp(work.Path, "年年互联 " + roleName);
+        var role = Enum.Parse<AutomaticPackageRole>(roleName);
+        Assert.True(ProductPathPolicy.TryResolveUnderRoot([], root, app, role, out var direct));
+        Assert.True(ProductPathPolicy.TryResolveUnderRoot(["--product"], root, app, role, out var shortcut));
+        Assert.Equal(shortcut, direct);
+        Assert.Equal(Path.Combine(root, roleName), direct[0]);
+        Assert.False(ProductPathPolicy.TryResolveUnderRoot([], root, app, AutomaticPackageRole.Unknown, out _));
+        foreach (var flag in new[] { "--display-link-test", "--discovery-portable", "--beta-portable", "--other" })
+            Assert.False(ProductPathPolicy.TryResolveUnderRoot([flag], root, app, role, out _));
+        File.Delete(direct[1]);
+        Assert.False(ProductPathPolicy.TryResolveUnderRoot([], root, app, role, out _));
+    }
+
     [Fact]
     public void ProductRoleHasStableSeparateProfilesAcrossInstallLocations()
     {

@@ -8,15 +8,21 @@
 ![许可](https://img.shields.io/badge/license-GPL--2.0--only-blue)
 ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 
-**开发中 / 内测：多设备候选版本 0.3.2。** 目前提供便携内测包，不承诺稳定、自动重连或无人值守访问。Windows 包未签名，Mac 端未公证。第三方许可和对应源码审查尚未完成。
+## 下载年年互联
 
-**main 分支更新**　Windows 主控新增「只收回键鼠」和断网后的「确认网络并恢复」，修正共用显示器的重复切换路径和快捷键冲突。上述改动尚未包含在 v0.3.2 下载包中。详见[操作说明](docs/USER-GUIDE.md)及[验证记录](docs/稳定性改进计划.md)。
+**[Windows 主控 0.3.3](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Host-0.3.3-Setup.exe)**　·　**[Windows 被控 0.3.3](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Peer-0.3.3-Setup.exe)**　·　**[Mac 被控 0.3.2](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Mac-0.3.2-arm64.zip)**
+
+接着键盘和鼠标的 Windows 电脑装 **Host**。另一台 Windows 电脑装 **Peer**，Apple 芯片 Mac 使用 arm64 包。主控也能从「获取设备包」把另外两种客户端保存下来，方便拷到第二台电脑。
+
+**遇到“请使用显示联动测试包中的专用启动入口”？** 这是旧版 Windows ZIP 的打包问题。请关闭旧程序，下载上面的安装程序，完成后从开始菜单启动。无需改显示器设置或手动填写参数。
+
+[0.3.3 预发布说明与校验值](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.3) · [更新记录](RELEASE-NOTES.md)。Windows 包未签名，Mac 未公证。请核对下载来源，仅在可信局域网使用。第三方许可与对应源码核对仍在进行。
 
 ## 第一次用年年互联
 
 **[打开完整图文教程](docs/USER-GUIDE.md)**　[选下载包](docs/USER-GUIDE.md#下载与启动) · [配对两台电脑](docs/USER-GUIDE.md#首次配对) · [查看设备画面](docs/USER-GUIDE.md#设备画面) · [传文件](docs/USER-GUIDE.md#文件与剪贴板) · [排查问题](docs/USER-GUIDE.md#常见问题)
 
-1. **选对包。** 接着键盘鼠标的 Windows 下载 Host。另一台 Windows 下载 Peer，Apple 芯片 Mac 下载 arm64。请到 [v0.3.2 下载页](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 选择对应 ZIP。
+1. **安装并启动。** Windows 双击对应的 Setup.exe，按提示安装。之后可从开始菜单打开年年互联。Mac 解压后将应用拖到「应用程序」。
 2. **连接两台电脑。** 两端进入「发现与配对」。被控端开放发现，主控选择设备发起安全配对。双方核对完整指纹，再确认两端都已连接。
 3. **切过去，再切回来。** 在「设备」选目标，点「切换到这台电脑」。默认用 **Ctrl + Alt + F11** 归还主控。
 4. **想在 Windows 看 Mac 桌面？** Mac 开启「允许对方看 Mac 画面」，Windows 选中这台 Mac 并开启「允许查看对方画面」。[分别检查两端权限](docs/USER-GUIDE.md#设备画面)。
@@ -74,21 +80,12 @@
 - 从源码构建：[构建说明](docs/BUILDING.md)；需要 .NET 10 SDK，Mac 端需要 macOS 14+ 与 Xcode Command Line Tools，原生预览/显示桥组件需另行准备。
 - 仓库自检：托管测试、界面渲染检查与公开源码检查脚本见 `tests/` 与 `scripts/`。
 
-## 下载与运行（0.3.2 内测）
+## 版本与验证范围
 
-- [GitHub Releases](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 提供可直接运行的测试包：
-  - Windows 主控端 / 被控端：解压后保留 Keyboard 文件夹并运行 NianLink.DiscoveryPortable.exe（自包含，无需安装 .NET；内含键鼠引擎）
-  - macOS 被控端：Apple Silicon，解压后把 NianDeskLink.app 拖到“应用程序”，右键打开
-- 测试包未签名/未公证，系统会提示风险；首次配对两端需核对指纹，macOS 需授予辅助功能与屏幕录制权限。
-- 当前为实验性内测：两台被控实测通过，断线恢复、四台同时在线与正式安装器仍未验收。
-
-首次配对需两端用户核对设备指纹并确认；macOS 的辅助功能和屏幕录制权限需由用户本人授予。配对文件包含凭据，请勿公开或随源码提交。
-
-## 项目状态与限制
-
-- 三端 0.3.2 候选已完成 UI 复刻与 Mac 被控端逐页修复（状态胶囊、发现的设备列表、真实连接信息、无线顺畅模式）。
-- 多设备正式安装包、干净设备安装、断线/应急归还、四台被控同时在线仍未完整验收。
-- 旧工具箱的验收记录只证明旧版在特定设备上的表现，不能代替本独立版的自动检查、干净环境构建或双机验收。
+- Windows 0.3.3 提供两种独立的 x64 安装程序，自带 .NET 和多设备键鼠引擎。适用 Windows 10 19041 或更高版本、Windows 11。若安装器提示缺少 WebView2 或 VC++ x64 运行库，请从微软官方补齐。
+- Windows 0.3.3 包含只收回键鼠、断网后确认恢复、共用显示器切源修正和独立快捷键。详见[操作示例](docs/USER-GUIDE.md#新版恢复功能)。
+- Mac 被控沿用 Apple 芯片 0.3.2，首次使用需授权。版本差异可能显示提示。此版未完成真实双机跨平台、实体显示器切换和四台被控同时在线验收。
+- 升级时请从托盘退出程序，再运行同角色安装器。配对资料含设备凭据，请勿公开或随源码提交。
 
 ## 开源与许可
 

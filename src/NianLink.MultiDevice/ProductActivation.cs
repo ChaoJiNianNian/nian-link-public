@@ -1,42 +1,33 @@
 using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace NianLink.MultiDevice;
 
-/// <summary>Brings an already running product window to the foreground instead of only showing a
-/// blocking message, so a double launch feels like one app with focus.</summary>
-internal static class ProductActivation
+// A hidden WPF window has no discoverable MainWindowHandle. Signal the owner
+// of this role in the current session, including when both roles are running.
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+internal sealed class ProductActivation : IDisposable
 {
-    private const int SwRestore = 9;
+    private readonly EventWaitHandle signal;
+    private readonly RegisteredWaitHandle registration;
 
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr handle);
+    private static string Name(string prefix, AutomaticPackageRole role) => $"{prefix}-{role}-Show";
 
-    internal static bool ActivateExisting()
+    internal ProductActivation(string prefix, AutomaticPackageRole role, Action show)
     {
-        try
-        {
-            var current = Environment.ProcessId;
-            foreach (var process in Process.GetProcesses())
-            {
-                try
-                {
-                    if (process.Id == current) continue;
-                    if (!string.Equals(process.ProcessName, "NianLink.DiscoveryPortable", StringComparison.OrdinalIgnoreCase)) continue;
-                    var handle = process.MainWindowHandle;
-                    if (handle == IntPtr.Zero) continue;
-                    if (IsIconic(handle)) ShowWindow(handle, SwRestore);
-                    SetForegroundWindow(handle);
-                    ShowWindow(handle, SwRestore);
-                    return true;
-                }
-                catch (Exception) { }
-                finally { process.Dispose(); }
-            }
-        }
-        catch (Exception) { }
-        return false;
+        signal = new EventWaitHandle(false, EventResetMode.AutoReset, Name(prefix, role));
+        registration = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) => show(), null, Timeout.Infinite, false);
+    }
+
+    internal static bool Request(string prefix, AutomaticPackageRole role)
+    {
+        if (!EventWaitHandle.TryOpenExisting(Name(prefix, role), out var existing)) return false;
+        using (existing) return existing.Set();
+    }
+
+    public void Dispose()
+    {
+        registration.Unregister(null);
+        signal.Dispose();
     }
 }

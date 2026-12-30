@@ -1,4 +1,4 @@
-; Internal candidate template. The caller must provide a verified product build.
+; The release builder supplies a verified, role-specific product bundle.
 #ifndef AppVersion
 #error AppVersion is required.
 #endif
@@ -56,6 +56,8 @@ AppId={#ProductId}
 AppName=年年互联（{#RoleName}）
 AppVersion={#AppVersion}
 AppPublisher=年年互联
+AppPublisherURL=https://github.com/ChaoJiNianNian/nian-link-public
+AppUpdatesURL=https://github.com/ChaoJiNianNian/nian-link-public/releases
 DefaultDirName={localappdata}\Programs\NianLink\{#Role}
 DefaultGroupName={#ProductGroup}
 DisableDirPage=no
@@ -92,6 +94,11 @@ Source: "languages\README.md"; DestDir: "{app}\THIRD-PARTY-NOTICES"; DestName: "
 Name: "{group}\年年互联（{#RoleName}）"; Filename: "{app}\App\NianLink.DiscoveryPortable.exe"; Parameters: "--product"; WorkingDir: "{app}\App"
 Name: "{group}\卸载年年互联（{#RoleName}）"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\年年互联（{#RoleName}）"; Filename: "{app}\App\NianLink.DiscoveryPortable.exe"; Parameters: "--product"; WorkingDir: "{app}\App"; Tasks: desktopicon
+
+#ifndef QAAppId
+[Run]
+Filename: "{app}\App\NianLink.DiscoveryPortable.exe"; Parameters: "--product"; WorkingDir: "{app}\App"; Description: "打开年年互联（{#RoleName}）"; Flags: nowait postinstall skipifsilent; BeforeInstall: ReleaseProductLock
+#endif
 
 [UninstallDelete]
 ; This is the sole additional file created by this setup; never wildcard {app}.
@@ -360,6 +367,21 @@ begin
     RemoveDir(ExpandConstant('{app}\App'));
   end;
 end;
+#endif
+
+#ifndef QAAppId
+  #if Role == "Host"
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var Entry, Executable, RunKey: String;
+begin
+  if CurUninstallStep <> usUninstall then exit;
+  RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  Executable := '"' + ExpandConstant('{app}\App\NianLink.DiscoveryPortable.exe') + '"';
+  if RegQueryStringValue(HKCU, RunKey, 'NianLinkMultiDevice', Entry) and
+     ((CompareText(Entry, Executable) = 0) or (CompareText(Entry, Executable + ' --product') = 0)) then
+    RegDeleteValue(HKCU, RunKey, 'NianLinkMultiDevice');
+end;
+  #endif
 #endif
 
 procedure DeinitializeUninstall;

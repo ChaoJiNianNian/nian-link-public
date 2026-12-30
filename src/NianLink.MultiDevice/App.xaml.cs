@@ -15,6 +15,7 @@ public partial class App : Application
 #if PRODUCT_INSTALL
     private DataDirectoryLease? productProfileLease;
     private ProductInstanceLease? productInstanceLease;
+    private ProductActivation? productActivation;
     private ProductSessionLease? productSessionLease;
 #endif
     internal static bool IsDiscoveryPortableBuild =>
@@ -34,7 +35,6 @@ public partial class App : Application
         var args = e.Args;
         var productEntry = false;
 #if PRODUCT_INSTALL
-        var productRequested = args.Length > 0 && args[0] == "--product";
         var productRole = AutoConnectionPolicy.Role(typeof(MainWindow).Assembly);
         var productProfileRoot = ProductPathPolicy.ProfileRoot;
         var productMutexPrefix = @"Local\NianLinkProduct";
@@ -48,16 +48,17 @@ public partial class App : Application
             productMutexPrefix = @"Local\NianLinkProductQa-" + qa.Id;
         }
         catch { Shutdown(-1); return; }
-        if (!productRequested) { Shutdown(-1); return; }
 #endif
-        if (productRequested)
+        // Installed builds never fall back to a development or display-test profile.
         {
             if (!ProductPathPolicy.TryResolveUnderRoot(args, productProfileRoot, System.AppContext.BaseDirectory, productRole, out var productArgs))
             {
 #if !PRODUCT_QA
-                MessageBox.Show("无法确认安装包或键鼠组件，请重新安装。", "年年互联");
+                MessageBox.Show(args is [] or ["--product"]
+                    ? "未找到可用的键鼠组件或程序目录异常。请重新运行对应的年年互联安装程序，保留 App 与 Keyboard 文件夹。"
+                    : "启动参数无效。请从开始菜单打开年年互联，或直接双击已安装的主程序。", "年年互联");
 #endif
-                Shutdown(); return;
+                Shutdown(1); return;
             }
             args = productArgs;
             productEntry = true;
@@ -66,12 +67,19 @@ public partial class App : Application
                 if (!ProductInstanceLease.TryAcquire(productMutexPrefix, productRole, out productInstanceLease))
                 {
 #if !PRODUCT_QA
-                    // Single instance: focus the existing window instead of asking the user to find it.
-                    if (!ProductActivation.ActivateExisting())
-                        MessageBox.Show("年年互联已经运行，请切换到已打开的窗口。", "年年互联");
+                    if (!ProductActivation.Request(productMutexPrefix, productRole))
+                        MessageBox.Show("年年互联已经运行，请从任务栏或托盘打开。", "年年互联");
 #endif
                     Shutdown(); return;
                 }
+#if !PRODUCT_QA
+                productActivation = new ProductActivation(productMutexPrefix, productRole, () =>
+                    Dispatcher.BeginInvoke(new System.Action(() =>
+                    {
+                        if (!Dispatcher.HasShutdownStarted && MainWindow is MainWindow window && window.IsLoaded)
+                            window.ShowMainWindow();
+                    })));
+#endif
             }
             catch (System.Exception error) when (error is System.UnauthorizedAccessException or IOException or System.Threading.WaitHandleCannotBeOpenedException)
             {
@@ -219,6 +227,7 @@ public partial class App : Application
 #if PRODUCT_INSTALL
         productProfileLease?.Dispose();
         productSessionLease?.Dispose();
+        productActivation?.Dispose();
         productInstanceLease?.Dispose();
 #endif
         base.OnExit(e);

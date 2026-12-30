@@ -12,6 +12,7 @@
     <Compile Include="../../src/NianLink.MultiDevice/CandidatePathPolicy.cs" Link="CandidatePathPolicy.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/BetaPathPolicy.cs" Link="BetaPathPolicy.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/ProductPathPolicy.cs" Link="ProductPathPolicy.cs" />
+    <Compile Include="../../src/NianLink.MultiDevice/ProductActivation.cs" Link="ProductActivation.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/ProductInstanceLease.cs" Link="ProductInstanceLease.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/ProductSessionLease.cs" Link="ProductSessionLease.cs" />
     <Compile Include="../../src/NianLink.MultiDevice/AutoConnectionPolicy.cs" Link="AutoConnectionPolicy.cs" />

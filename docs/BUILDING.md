@@ -1,6 +1,6 @@
 # 构建和测试（开发状态）
 
-此文档如实记录当前入口，不是已验证的公开版重建指南。部分打包流程仍需要预先准备的 Deskflow 文件；在全新机器上直接运行可能失败。不要把未知二进制或本机缓存直接纳入发布物。
+Windows 安装程序请看文末 [Windows 0.3.3 安装包](#windows-033-安装包)。下文同时保留内部测试与组件构建入口。部分打包流程仍需要预先准备的 Deskflow 文件；在全新机器上直接运行可能失败。不要把未知二进制或本机缓存直接纳入发布物。
 
 ## 技术栈与工具
 
@@ -45,20 +45,14 @@ Windows 构建回归还包含 MultiDevice.Windows.Tests：使用短暂的本地 
 绝不要把配对 JSON、证书、私钥、token、用户剪贴板、收件文件、真实局域网地址、日志或个人目录打入源码包。测试应使用独立身份和合成数据。实际签名、公证、版权及完整对应源码的核验是单独的发布前工作。
 
 
-## 当前构建线（2026-11-20 冻结）
+## Windows 0.3.3 安装包
 
-产品只保留两条构建线；其余候选工程冻结，只用于历史回归，不再新增功能：
+在干净的 Windows x64 工作目录使用 .NET SDK 10.0.404、PowerShell 7 和官方签名的 Inno Setup 7.1。使用新的输出目录。准备 inputs/Keyboard（来自同版安装目录，或此前核验过的九件多设备引擎文件，清单见 scripts/WindowsTestKeyboardPayload.psm1），以及 inputs/NianLink-Mac-0.3.2-arm64.zip（[原始下载](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Mac-0.3.2-arm64.zip)）。键鼠组件的固定来源、补丁和原生构建说明见 [多设备核验记录](Deskflow多设备源码核验.md)。旧 Windows 0.3.2 的单设备引擎不适用。
 
-| 构建线 | 命令 | 说明 |
-|---|---|---|
-| Mac 被控端 | `scripts/build-mac-product.sh <版本> [--no-install]` | 发布 + 组装 .app + Developer ID 签名；默认安装到 /Applications，`--no-install` 只构建 |
-| Windows 主控（正式） | Windows 机器上 `scripts/build-consumer-windows.ps1` | 需要离线 NuGet 缓存、经签名校验的 Inno Setup、上一版 bundle |
-| Windows 主控（开发快验） | `dotnet publish src/NianLink.DiscoveryPortable/NianLink.DiscoveryPortable.csproj -c Release -r win-x64 --self-contained true` | 产品参数见脚本内注释；产物整目录替换安装目录后以 `--product` 启动 |
+~~~powershell
+./scripts/build-windows-release.ps1 -InputDirectory ./inputs -OutputDirectory ./releases/windows-0.3.3 -Compiler "C:\Program Files\Inno Setup 7\ISCC.exe"
+~~~
 
-冻结的候选工程（不删，避免破坏历史测试）：`NianLink.CandidateDiscovery`、`NianLink.MacResponderCandidate`、`NianLink.Windows`（一对一版）、`NianLink.MultiDevice.Shared`（仍被产品引用）。
+按实际位置指定编译器和可选的 -Dotnet 参数。打包时先生成被控安装程序，随后在主控程序中固定被控安装器和 Mac ZIP 的摘要。release 子目录提供两个安装程序和 SHA256SUMS.txt。每次打包生成新的设备包标识。调试时务必保留 App、Keyboard 兄弟目录，禁止仅替换部分 DLL。
 
-发布版本号由构建命令的 `-p:Version=` 传入（例如 0.2.23）；csproj 内的默认 `Version` 不是发布版本，不要用它判断安装包版本。
-
-部署规则：**必须整目录替换** `App`，不得只替换单个 DLL。不同版本发布会让程序集引用版本不一致，启动即报 `FileNotFoundException`（已在多设备主控上实际发生）。
-
-多设备模式下的切换提示只反映键鼠结果；旧的一对一显示联动回执不再作为切屏失败判据，显示器切源由主控直接经 DDC 下发并以实际画面为准。
+此入口复用已核对的原生文件，未实现全部原生依赖从空白环境的逐字节可复现构建。Mac 0.3.2 直接沿用历史公开包。验收记录见 [Windows 发布计划](Windows发布计划.md)。

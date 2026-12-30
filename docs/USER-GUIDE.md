@@ -4,7 +4,7 @@
 
 [下载与启动](#下载与启动) · [首次配对](#首次配对) · [切换键鼠](#切换键鼠) · [设备画面](#设备画面) · [文件与剪贴板](#文件与剪贴板) · [常见问题](#常见问题) · [新版恢复功能](#新版恢复功能)
 
-> 本教程以 [v0.3.2 公开内测包](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.2) 为准。请按角色下载。仓库的绿色 Code 按钮下载的是源码。文末单独介绍 main 分支的新功能。
+> [Windows 0.3.3 安装程序](https://github.com/ChaoJiNianNian/nian-link-public/releases/tag/v0.3.3) 配合 Mac 0.3.2 使用。绿色 Code 按钮只提供源码。旧版 Windows ZIP 若提示使用专用启动入口，请改用新版安装程序。
 
 ## 下载与启动
 
@@ -12,15 +12,17 @@
 
 | 电脑 | 下载哪一个 | 支持的系统 |
 | --- | --- | --- |
-| A · 接着键鼠的电脑 | [Windows 主控 Host](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Windows-Host-0.3.2-x64.zip) | Windows 10 19041 及以上或 Windows 11，x64 |
+| A · 接着键鼠的电脑 | [Windows 主控 Host](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Host-0.3.3-Setup.exe) | Windows 10 19041 及以上或 Windows 11，x64 |
 | B · 想被控制的 Mac | [Mac 被控 arm64](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Mac-0.3.2-arm64.zip) | Apple 芯片，macOS 14 或更新版本 |
-| C · 想被控制的 Windows | [Windows 被控 Peer](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.2/NianLink-Windows-Peer-0.3.2-x64.zip) | Windows 10 19041 及以上或 Windows 11，x64 |
+| C · 想被控制的 Windows | [Windows 被控 Peer](https://github.com/ChaoJiNianNian/nian-link-public/releases/download/v0.3.3/NianLink-Peer-0.3.3-Setup.exe) | Windows 10 19041 及以上或 Windows 11，x64 |
 
 ### 打开程序
 
-- **Windows**　右键 ZIP，选择「全部解压」。进入解压后的文件夹，双击 `NianLink.DiscoveryPortable.exe`。主控和被控的程序文件名相同，下载时看清 ZIP 名里的 `Host` 或 `Peer`。保留旁边的 `Keyboard` 文件夹和其他文件。这个版本自带 .NET 运行时。
+- **Windows**　双击下载的 Setup.exe，安装后从开始菜单打开「年年互联（主控）」或「年年互联（被控）」。无需另装 .NET。若提示缺少微软 WebView2 或 VC++ x64 运行库，请按安装器提示前往微软网站安装。程序已缩到托盘时，再次启动同一角色即可唤回。
+- **给另一台电脑安装**　主控「获取设备包」可保存 Windows 被控安装程序或 Mac 0.3.2 压缩包。将保存的整份文件复制到目标电脑，在那里安装。
+- **从旧版升级**　先从托盘退出，使用同角色安装程序。别把新文件覆盖到旧 ZIP 的解压目录。旧的独立测试资料不会自动合并，请按需重新配对。
 - **Mac**　在「关于本机」确认芯片类型。解压后把 `NianDeskLink.app` 拖到「应用程序」，从那里打开。首次启动若有提示，先确认来源。若系统要求重新打开，退出后重新打开同一份 App。
-- **系统提示**　Windows 版未签名，Mac 版未公证。发布页提供三个压缩包各自的 SHA-256 值。若文件来源不明或校验不符，请停止运行并重新核对。防火墙询问时，只在自己信任的专用网络允许通信。
+- **系统提示**　Windows 版未签名，Mac 版未公证。发布页提供 SHA-256 校验值。若文件来源不明或校验不符，请停止运行并重新核对。防火墙询问时，只在自己信任的专用网络允许通信。
 
 ### 连网和权限
 
@@ -142,8 +144,8 @@ A 选中 B，在「键鼠」页为该设备开启文字剪贴板。B 也打开�
 
 | 遇到的情况 | 建议按顺序检查 |
 | --- | --- |
-| 两台电脑都显示 Windows 主控 | 看压缩包文件名。A 用 Host，另一台用 Peer。两个包的启动文件同名 |
-| Windows 提示找不到键鼠引擎 | 重新完整解压，检查 `Keyboard` 目录是否保留。若已有其他共享程序，先正常退出 |
+| 两台电脑都显示 Windows 主控 | 看安装程序文件名。A 用 Host，另一台用 Peer |
+| Windows 提示找不到键鼠引擎 | 关闭应用并重新运行对应角色的安装器。若已有其他共享程序，先正常退出 |
 | 扫描不到设备 | 两端刷新网络，选对活动网卡。检查访客 Wi-Fi、网络隔离和防火墙的专用网络权限，在被控端重新开放 30 秒，再由主控发现 |
 | 配对结果待确认 | 双方打开「查看未完成的配对」。按提示重新发现原设备并核对，等待明确结果。保留原资料，避免重复发起 |
 | 已配对，切换按钮仍不可用 | 确认 A 已启动共享、被控已开始连接、首次指纹确认已完成。等待双方显示已连接 |
@@ -157,7 +159,7 @@ A 选中 B，在「键鼠」页为该设备开启文字剪贴板。B 也打开�
 
 ## 新版恢复功能
 
-以下入口在 **main 源码** 中，v0.3.2 下载包不包含这些更新。下载包找不到这些按钮时无需反复重装。
+这些功能包含在 Windows 0.3.3 中。Mac 0.3.2 可能显示版本差异提示，当前不提供新版 Mac 安装包。
 
 - **只收回键鼠**　在 Windows 主控「设备总览」结束当前预览操作并尝试收回键鼠，不发起新的显示器切源请求。若提示位置未确认，先检查实际设备再重试。已送达硬件的命令无法撤回。
 - **确认网络并恢复**　主控断网后等待旧共享停止。核对原网卡和地址仍然匹配、网络仍可信后，点「确认网络并恢复」。网络或地址已换时请重新选择，显示器联动需重新确认。

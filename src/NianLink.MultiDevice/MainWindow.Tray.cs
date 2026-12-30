@@ -29,7 +29,7 @@ public partial class MainWindow
                 try { icon = System.Drawing.Icon.ExtractAssociatedIcon(executable); }
                 catch (Exception error) when (error is ArgumentException or IOException or System.ComponentModel.Win32Exception) { }
             icon ??= (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
-            notify = new Forms.NotifyIcon { Text = "年年互联", Icon = icon, ContextMenuStrip = menu, Visible = true };
+            notify = new Forms.NotifyIcon { Text = productRole == AutomaticPackageRole.Peer ? "年年互联 · 被控端" : "年年互联 · 主控端", Icon = icon, ContextMenuStrip = menu, Visible = true };
             notify.DoubleClick += (_, _) => Dispatcher.BeginInvoke(ShowMainWindow);
             trayMenu = menu; trayImage = icon; trayIcon = notify;
         }
@@ -40,7 +40,7 @@ public partial class MainWindow
         }
     }
 
-    private void ShowMainWindow()
+    internal void ShowMainWindow()
     {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
